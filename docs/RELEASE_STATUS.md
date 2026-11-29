@@ -10,9 +10,9 @@ into Firestore. That approach required the admin to have the exact release build
 installed and published the device's installed version rather than verifying
 what was actually live on both stores.
 
-**Current behaviour** (`feat/sync-store-app-version`, merged to `dev`): the
-card is now a **"Synchroniser la version"** button, visible only to
-`jan@h2m.ai`. When pressed it:
+**Current behaviour** (`feat/sync-store-app-version`, merged to `dev` on
+2026-11-29): the card is now a **"Synchroniser la version"** button, visible
+only to `jan@h2m.ai`. When pressed it:
 
 1. Fetches the live iOS version via the iTunes Lookup API
    (`https://itunes.apple.com/lookup?id=6755293289&country=be`).
@@ -29,6 +29,10 @@ card is now a **"Synchroniser la version"** button, visible only to
 Firestore rules (`firestore.rules`, **not yet deployed**) now restrict writes
 to `settings/app_version` to `request.auth.token.email == 'jan@h2m.ai'`.
 Deploy from CalyCompta when ready.
+
+**Status as of 2026-11-29:** merged to `dev` on 2026-11-29. The Firestore
+rules change is **not yet deployed**. This change is **not yet included in a
+store build**.
 
 ## 1.30.9 (551) store release — Android live, iOS submission blocked
 
