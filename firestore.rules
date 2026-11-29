@@ -2185,9 +2185,13 @@ service cloud.firestore {
     match /settings/{settingId} {
       // app_version: All authenticated users can read (for version check on app load)
       allow read: if isAuthenticated() && settingId == 'app_version';
-      // Write: Only admins from any club can update (typically superadmin)
-      // For now, only allow authenticated users with admin claim in their token
-      allow write: if isAuthenticated() && request.auth.token.app_role in ['admin', 'superadmin'];
+      // Write: Only Jan (jan@h2m.ai) can write — the store-sync button in the
+      // mobile app is gated to his account; no other admin or superadmin should
+      // publish the global app_version document.
+      // NOTE: this rule file is a local reference copy; deploy from CalyCompta.
+      allow write: if isAuthenticated()
+        && settingId == 'app_version'
+        && request.auth.token.email == 'jan@h2m.ai';
     }
 
     // Value Lists - Waardelijsten

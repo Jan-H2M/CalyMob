@@ -2,6 +2,34 @@
 
 _Last observed: 2026-11-24 (task t11241239-b055). Live store queries always take precedence over this dated document._
 
+## How `settings/app_version` is published (updated 2026-11-29)
+
+The **"Publier la version"** button (previous behaviour, superseded) wrote the
+version of the device that pressed the button (`PackageInfo.fromPlatform()`)
+into Firestore. That approach required the admin to have the exact release build
+installed and published the device's installed version rather than verifying
+what was actually live on both stores.
+
+**Current behaviour** (`feat/sync-store-app-version`, merged to `dev`): the
+card is now a **"Synchroniser la version"** button, visible only to
+`jan@h2m.ai`. When pressed it:
+
+1. Fetches the live iOS version via the iTunes Lookup API
+   (`https://itunes.apple.com/lookup?id=6755293289&country=be`).
+2. Fetches the live Android version by parsing the Play Store HTML
+   (`https://play.google.com/store/apps/details?id=club.caly.calymob&hl=en`).
+3. If either fetch fails, the sync is aborted and a French error message names
+   the failing store — no Firestore write occurs.
+4. Writes `min(iosVersion, androidVersion)` (semver lowest) so users on the
+   platform with the older build are not nagged before their build is live.
+5. Source field is `calymob_admin_sync` (was `calymob_admin_publish`).
+6. `minSupportedVersion`, `forceRefresh: false`, and `message: null` are
+   preserved as before.
+
+Firestore rules (`firestore.rules`, **not yet deployed**) now restrict writes
+to `settings/app_version` to `request.auth.token.email == 'jan@h2m.ai'`.
+Deploy from CalyCompta when ready.
+
 ## 1.30.9 (551) store release — Android live, iOS submission blocked
 
 - **Source and metadata:** PR #258 passed all required CI checks and merged to
