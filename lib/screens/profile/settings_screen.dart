@@ -1,7 +1,6 @@
 import 'package:cloud_firestore/cloud_firestore.dart';
 import 'package:firebase_auth/firebase_auth.dart' hide AuthProvider;
 import 'package:flutter/material.dart';
-import 'package:package_info_plus/package_info_plus.dart';
 import 'package:provider/provider.dart';
 import 'package:firebase_crashlytics/firebase_crashlytics.dart';
 import '../../config/app_colors.dart';
@@ -59,12 +58,44 @@ class _SettingsScreenState extends State<SettingsScreen> {
   String _biometricTypeName = 'Biométrie';
   AppUpdateStatus? _updateStatus;
 
+  // Store-sync state (Jan-only feature)
+  bool _syncingVersion = false;
+  String? _liveIosVersion;
+  String? _liveAndroidVersion;
+  bool _liveVersionsFetched = false;
+
   @override
   void initState() {
     super.initState();
     if (widget.runStartupChecks) {
       _checkBiometricStatus();
       _checkForUpdate();
+    }
+  }
+
+  @override
+  void didChangeDependencies() {
+    super.didChangeDependencies();
+    if (!_liveVersionsFetched) {
+      _liveVersionsFetched = true;
+      final memberProvider = context.read<MemberProvider>();
+      if (memberProvider.email == 'jan@h2m.ai') {
+        _fetchLiveStoreVersions();
+      }
+    }
+  }
+
+  Future<void> _fetchLiveStoreVersions() async {
+    try {
+      final live = await AppUpdateService.fetchBothStoreVersions();
+      if (mounted) {
+        setState(() {
+          _liveIosVersion = live.iosVersion;
+          _liveAndroidVersion = live.androidVersion;
+        });
+      }
+    } catch (e) {
+      debugPrint('⚠️ Settings: Failed to fetch live store versions: $e');
     }
   }
 
@@ -1278,16 +1309,19 @@ class _SettingsScreenState extends State<SettingsScreen> {
     );
   }
 
-  /// Admin-only: Knop om de huidige app-versie te publiceren in Firestore.
-  /// Dit activeert de update-melding voor alle gebruikers.
-  /// Gebruik: na goedkeuring door Apple/Google.
+  /// Jan-only: Synchroniseer de gepubliceerde app-versie met de laagste live
+  /// versie uit de App Store en Play Store. Zichtbaar alleen voor jan@h2m.ai.
   Widget _buildVersionPublishSection() {
     final memberProvider = context.watch<MemberProvider>();
-    final appRole = memberProvider.appRole?.toLowerCase() ?? '';
-    final isAdmin = appRole == 'admin';
 
-    // Alleen tonen voor admins
-    if (!isAdmin) return const SizedBox.shrink();
+    // Uitsluitend zichtbaar voor Jan
+    if (memberProvider.email != 'jan@h2m.ai') return const SizedBox.shrink();
+
+    final publishedVersion = _updateStatus?.latestVersion;
+    final iosLabel =
+        _liveIosVersion != null ? _liveIosVersion! : 'en cours…';
+    final androidLabel =
+        _liveAndroidVersion != null ? _liveAndroidVersion! : 'en cours…';
 
     return Padding(
       padding: const EdgeInsets.only(top: 8),
@@ -1295,18 +1329,16 @@ class _SettingsScreenState extends State<SettingsScreen> {
         elevation: 2,
         shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(12)),
         child: ListTile(
-          leading: const Icon(Icons.publish, color: AppColors.middenblauw),
-          title: const Text('Publier la version'),
+          leading: const Icon(Icons.sync, color: AppColors.middenblauw),
+          title: const Text('Synchroniser la version'),
           subtitle: Text(
-            _updateStatus != null
-                ? 'Version installée: ${_updateStatus!.currentVersion}\n'
-                    'Version publiée: ${_updateStatus!.latestVersion}'
-                : 'Chargement...',
+            'iOS : $iosLabel   Android : $androidLabel\n'
+            'Publiée : ${publishedVersion ?? '…'}',
             style: const TextStyle(fontSize: 12),
           ),
           isThreeLine: true,
           trailing: ElevatedButton(
-            onPressed: _publishingVersion ? null : _publishCurrentVersion,
+            onPressed: _syncingVersion ? null : _syncStoreVersion,
             style: ElevatedButton.styleFrom(
               backgroundColor: AppColors.middenblauw,
               foregroundColor: Colors.white,
@@ -1314,7 +1346,7 @@ class _SettingsScreenState extends State<SettingsScreen> {
               textStyle:
                   const TextStyle(fontSize: 12, fontWeight: FontWeight.bold),
             ),
-            child: _publishingVersion
+            child: _syncingVersion
                 ? const SizedBox(
                     width: 16,
                     height: 16,
@@ -1323,56 +1355,84 @@ class _SettingsScreenState extends State<SettingsScreen> {
                       strokeWidth: 2,
                     ),
                   )
-                : const Text('Publier'),
+                : const Text('Synchroniser'),
           ),
         ),
       ),
     );
   }
 
-  bool _publishingVersion = false;
-
-  /// Publiceer de huidige geïnstalleerde versie naar Firestore
-  /// zodat alle gebruikers de update-melding zien.
-  Future<void> _publishCurrentVersion() async {
-    final packageInfo = await PackageInfo.fromPlatform();
-    final currentVersion = packageInfo.version;
-    final buildNumber = int.tryParse(packageInfo.buildNumber) ?? 0;
-
-    // Bevestigingsdialoog
-    final confirmed = await showDialog<bool>(
-      context: context,
-      builder: (ctx) => AlertDialog(
-        title: const Text('Publier cette version ?'),
-        content: Text(
-          'Vous allez publier la version $currentVersion.\n\n'
-          'Tous les utilisateurs avec une version plus ancienne '
-          'verront une notification de mise à jour.\n\n'
-          'Assurez-vous que cette version est disponible sur '
-          'l\'App Store et le Play Store.',
-        ),
-        actions: [
-          TextButton(
-            onPressed: () => Navigator.pop(ctx, false),
-            child: const Text('Annuler'),
-          ),
-          ElevatedButton(
-            onPressed: () => Navigator.pop(ctx, true),
-            style: ElevatedButton.styleFrom(
-              backgroundColor: AppColors.middenblauw,
-              foregroundColor: Colors.white,
-            ),
-            child: const Text('Publier'),
-          ),
-        ],
-      ),
-    );
-
-    if (confirmed != true) return;
-
-    setState(() => _publishingVersion = true);
+  /// Synchroniseer settings/app_version met de laagste live store-versie.
+  /// Publiceert NIET de versie van het toestel dat de knop indrukt.
+  Future<void> _syncStoreVersion() async {
+    setState(() => _syncingVersion = true);
 
     try {
+      // Haal live versies op uit beide stores
+      final live = await AppUpdateService.fetchBothStoreVersions();
+      if (mounted) {
+        setState(() {
+          _liveIosVersion = live.iosVersion;
+          _liveAndroidVersion = live.androidVersion;
+        });
+      }
+
+      // Fout als een of beide stores niet bereikbaar zijn
+      if (!live.canSync) {
+        final failedStore = live.bothFailed
+            ? 'App Store et Play Store'
+            : live.iosFailed
+                ? 'App Store (iOS)'
+                : 'Play Store (Android)';
+        if (mounted) {
+          ScaffoldMessenger.of(context).showSnackBar(
+            SnackBar(
+              content: Text(
+                'Impossible de lire la version sur le $failedStore. '
+                'Synchronisation annulée.',
+              ),
+              backgroundColor: AppColors.error,
+            ),
+          );
+        }
+        return;
+      }
+
+      // Kies de laagste versie zodat gebruikers op beide platforms worden bediend
+      final syncVersion =
+          AppUpdateService.pickLowestVersion(live.iosVersion, live.androidVersion)!;
+
+      // Bevestigingsdialoog
+      if (!mounted) return;
+      final confirmed = await showDialog<bool>(
+        context: context,
+        builder: (ctx) => AlertDialog(
+          title: const Text('Synchroniser la version ?'),
+          content: Text(
+            'iOS : ${live.iosVersion}   Android : ${live.androidVersion}\n\n'
+            'La version la plus basse ($syncVersion) sera publiée dans '
+            'Firestore. Tous les utilisateurs avec une version antérieure '
+            'verront une notification de mise à jour.',
+          ),
+          actions: [
+            TextButton(
+              onPressed: () => Navigator.pop(ctx, false),
+              child: const Text('Annuler'),
+            ),
+            ElevatedButton(
+              onPressed: () => Navigator.pop(ctx, true),
+              style: ElevatedButton.styleFrom(
+                backgroundColor: AppColors.middenblauw,
+                foregroundColor: Colors.white,
+              ),
+              child: const Text('Synchroniser'),
+            ),
+          ],
+        ),
+      );
+
+      if (confirmed != true || !mounted) return;
+
       // Lees bestaande data om minSupportedVersion te bewaren
       final doc = await FirebaseFirestore.instance
           .collection('settings')
@@ -1385,12 +1445,12 @@ class _SettingsScreenState extends State<SettingsScreen> {
           .collection('settings')
           .doc('app_version')
           .set({
-        'version': currentVersion,
-        'buildNumber': buildNumber,
+        'version': syncVersion,
+        'buildNumber': null,
         'forceRefresh': false,
         'message': null,
         'updatedAt': FieldValue.serverTimestamp(),
-        'source': 'calymob_admin_publish',
+        'source': 'calymob_admin_sync',
         'minSupportedVersion': existingData['minSupportedVersion'],
       });
 
@@ -1401,7 +1461,7 @@ class _SettingsScreenState extends State<SettingsScreen> {
       if (mounted) {
         ScaffoldMessenger.of(context).showSnackBar(
           SnackBar(
-            content: Text('Version $currentVersion publiée avec succès !'),
+            content: Text('Version $syncVersion synchronisée avec succès !'),
             backgroundColor: AppColors.success,
           ),
         );
@@ -1416,7 +1476,7 @@ class _SettingsScreenState extends State<SettingsScreen> {
         );
       }
     } finally {
-      if (mounted) setState(() => _publishingVersion = false);
+      if (mounted) setState(() => _syncingVersion = false);
     }
   }
 
