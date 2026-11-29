@@ -1,8 +1,57 @@
 # CalyMob — current release status (source of truth)
 
-_Last updated: 2026-11-24. Live store queries always take precedence over this dated document._
+_Last updated: 2026-12-01. Live store queries always take precedence over this dated document._
 
-## Store state
+## How `settings/app_version` is published (updated 2026-12-01)
+
+The **"Publier la version"** button (previous behaviour, superseded) wrote the
+version of the device that pressed the button (`PackageInfo.fromPlatform()`)
+into Firestore. That approach required the admin to have the exact release
+build installed and published the device's installed version rather than
+verifying what was actually live on both stores.
+
+**Current behaviour** (PR #277, ported onto this `main`-based release branch):
+the card is now a **"Synchroniser la version"** button, visible only to
+`jan@h2m.ai`. When pressed it:
+
+1. Fetches the live iOS version via the iTunes Lookup API
+   (`https://itunes.apple.com/lookup?id=6755293289&country=be`).
+2. Fetches the live Android version by parsing the Play Store HTML
+   (`https://play.google.com/store/apps/details?id=club.caly.calymob&hl=en`).
+3. If either fetch fails, the sync is aborted and a French error message names
+   the failing store — no Firestore write occurs.
+4. Writes `min(iosVersion, androidVersion)` (semver lowest) so users on the
+   platform with the older build are not nagged before their build is live.
+5. Source field is `calymob_admin_sync` (was `calymob_admin_publish`).
+6. `minSupportedVersion`, `forceRefresh: false`, and `message: null` are
+   preserved as before.
+
+**Firestore rules (superseded 2026-12-01):** the 2026-11-29 note that the
+`settings/app_version` write restriction was not yet deployed is no longer
+current. The rule (`request.auth.token.email == 'jan@h2m.ai'`) was deployed
+to production project `calycompta` on 2026-12-01 at 07:15:11 Europe/Brussels
+(release `cloud.firestore`, ruleset
+`6af55368-0344-48a9-a276-c921808b4511`). The read rule is unchanged: all
+signed-in users can still read `settings/app_version`. This app release does
+not redeploy Firestore rules and does not write `settings/app_version`.
+
+## Store state — 1.30.10 live (verified 2026-12-01)
+
+- **App Store live:** 1.30.10 (556) is `READY_FOR_SALE`. There is no editable
+  or in-review version. The live build came from `main` merge commit
+  `f6fb702bfa9eb9771b9b5a8586874921016ffcc5` via Xcode Cloud run
+  `31861760-870c-4bd8-9cfb-320928807e16`; App Store Connect build
+  `8cc23ab2-27c1-463a-843d-b7c6ccd43572` is `VALID`.
+- **Google Play:** the public production storefront shows version 1.30.10
+  (page updated 2026-11-27). Live production versionCode is confirmed again
+  before the 1.30.11 upload.
+- **Next reservation:** Xcode Cloud's latest completed run is 556
+  (`SUCCEEDED`). The next product-wide build number is 557.
+- **Backend/data scope:** no Firebase deployment or Firestore write belongs to
+  this documentation update.
+
+## Store state as of 2026-11-24 (superseded 2026-12-01)
+
 - **App Store live:** 1.30.5 (latest verified public version before this release).
 - **Google Play production:** versionCode 553 at 100%, completed on
   2026-11-24 at 19:18 Europe/Brussels. The signed AAB came from `main` merge
@@ -37,8 +86,10 @@ _Last updated: 2026-11-24. Live store queries always take precedence over this d
 
 ## Build-number source of truth
 
-- Xcode Cloud is the live product-wide counter; build 555 was verified `VALID` on
-  2026-11-24. `scripts/bump_version.sh` reads it and reserves exactly the next number.
+- Xcode Cloud is the live product-wide counter; build 556 was verified `VALID`
+  on 2026-12-01. `scripts/bump_version.sh` reads it and reserves exactly the
+  next number. (Previous note that build 555 was the latest verified counter
+  is superseded.)
 - `scripts/run_fastlane.sh` and both platform Fastfiles re-read the live counters before every store mutation and
   fails clearly if local source is neither the matching latest build nor its exact next
   reservation.
