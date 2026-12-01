@@ -1,8 +1,53 @@
+import 'dart:async';
 import 'dart:io';
+
 import 'package:cloud_firestore/cloud_firestore.dart';
 import 'package:firebase_storage/firebase_storage.dart';
 import 'package:flutter/foundation.dart';
+import 'package:image_picker/image_picker.dart' show XFile;
 import '../models/expense_claim.dart';
+
+/// One client-generated document ID and creation write per form.
+class ExpenseClaimSubmission {
+  ExpenseClaimSubmission._(this._reference, this._clubId, this._userId);
+
+  final DocumentReference<Map<String, dynamic>> _reference;
+  final String _clubId;
+  final String _userId;
+  Future<void>? _createWrite;
+  bool _confirmed = false;
+
+  String get claimId => _reference.id;
+}
+
+class ExpenseClaimNetworkException implements Exception {
+  const ExpenseClaimNetworkException();
+
+  @override
+  String toString() =>
+      'Connexion indisponible. La création de la demande n’a pas pu être '
+      'confirmée. Vérifiez votre connexion, puis réessayez.';
+}
+
+/// A created claim whose receipts still need to be uploaded or linked.
+class ExpenseDocumentsPending implements Exception {
+  ExpenseDocumentsPending._(
+    this._submission,
+    Map<int, XFile> failedUploads,
+    List<String> uploadedUrls,
+    List<String> unlinkedUrls,
+  )   : _failedUploads = Map.unmodifiable(failedUploads),
+        uploadedUrls = List.unmodifiable(uploadedUrls),
+        unlinkedUrls = List.unmodifiable(unlinkedUrls);
+
+  final ExpenseClaimSubmission _submission;
+  final Map<int, XFile> _failedUploads;
+  final List<String> uploadedUrls;
+  final List<String> unlinkedUrls;
+
+  String get claimId => _submission.claimId;
+  Iterable<XFile> get failedFiles => _failedUploads.values;
+}
 
 /// Service de gestion des demandes de remboursement.
 ///
@@ -14,8 +59,22 @@ import '../models/expense_claim.dart';
 class ExpenseService {
   final FirebaseFirestore _firestore;
 
-  ExpenseService({FirebaseFirestore? firestore})
-    : _firestore = firestore ?? FirebaseFirestore.instance;
+  final FirebaseStorage? _storage;
+  final Duration _firestoreTimeout;
+  final Duration _uploadTimeout;
+  final Duration _retryDelay;
+
+  ExpenseService({
+    FirebaseFirestore? firestore,
+    FirebaseStorage? storage,
+    Duration firestoreTimeout = const Duration(seconds: 10),
+    Duration uploadTimeout = const Duration(seconds: 12),
+    Duration retryDelay = const Duration(milliseconds: 250),
+  })  : _firestore = firestore ?? FirebaseFirestore.instance,
+        _storage = storage,
+        _firestoreTimeout = firestoreTimeout,
+        _uploadTimeout = uploadTimeout,
+        _retryDelay = retryDelay;
 
   static const String _collection = 'expense_claims';
 
@@ -59,10 +118,18 @@ class ExpenseService {
         });
   }
 
+  ExpenseClaimSubmission startExpenseSubmission(String clubId, String userId) {
+    return ExpenseClaimSubmission._(
+      _firestore.collection('clubs/$clubId/$_collection').doc(),
+      clubId,
+      userId,
+    );
+  }
+
   /// Créer une nouvelle demande de remboursement (canonical)
   Future<String> createExpenseClaim({
-    required String clubId,
-    required String userId,
+    required ExpenseClaimSubmission submission,
+    required bool Function() isCurrentAccount,
     required String userName,
     required double montant,
     required String description,
@@ -72,99 +139,216 @@ class ExpenseService {
     String? operationTitle,
     String? reimbursementType,
     String? boutiqueSupplierBatchId,
-    List<File>? photoFiles,
+    List<XFile> photoFiles = const [],
   }) async {
+    _checkAccount(isCurrentAccount);
+    await _ensureClaimExists(submission, {
+      'club_id': submission._clubId,
+      'requester_id': submission._userId,
+      'requester_name': userName,
+      'amount': montant,
+      'description': description,
+      if (reimbursementType != null && reimbursementType.isNotEmpty)
+        'reimbursement_type': reimbursementType,
+      'status': 'submitted',
+      'expense_date': Timestamp.fromDate(dateDepense),
+      'requested_at': Timestamp.now(),
+      if (operationId != null || piscineSessionId != null) ...{
+        if (piscineSessionId != null)
+          'piscine_session_id': piscineSessionId
+        else
+          'operation_id': operationId,
+        if (operationTitle != null && operationTitle.isNotEmpty)
+          'operation_title': operationTitle,
+      },
+      if (boutiqueSupplierBatchId != null)
+        'boutique_supplier_batch_id': boutiqueSupplierBatchId,
+      'fiscal_year_id': 'FY${dateDepense.year}',
+      'source': 'mobile',
+      'supporting_document_urls': <String>[],
+      'created_at': FieldValue.serverTimestamp(),
+      'updated_at': FieldValue.serverTimestamp(),
+    });
+
+    return _sendDocuments(
+      ExpenseDocumentsPending._(submission, photoFiles.asMap(), [], []),
+      isCurrentAccount,
+    );
+  }
+
+  Future<void> _ensureClaimExists(
+    ExpenseClaimSubmission submission,
+    Map<String, dynamic> data,
+  ) async {
+    if (submission._confirmed) return;
+
     try {
-      debugPrint('💸 Création demande: $description ($montant €)');
-      final fiscalYearId = 'FY${dateDepense.year}';
-
-      final expenseRef = await _firestore
-          .collection('clubs/$clubId/$_collection')
-          .add({
-            'club_id': clubId,
-            'requester_id': userId,
-            'requester_name': userName,
-            'amount': montant,
-            'description': description,
-            if (reimbursementType != null && reimbursementType.isNotEmpty)
-              'reimbursement_type': reimbursementType,
-            'status': 'submitted',
-            'expense_date': Timestamp.fromDate(dateDepense),
-            'requested_at': Timestamp.now(),
-            if (operationId != null || piscineSessionId != null) ...{
-              if (piscineSessionId != null)
-                'piscine_session_id': piscineSessionId
-              else
-                'operation_id': operationId,
-              if (operationTitle != null && operationTitle.isNotEmpty)
-                'operation_title': operationTitle,
-            },
-            if (boutiqueSupplierBatchId != null)
-              'boutique_supplier_batch_id': boutiqueSupplierBatchId,
-            'fiscal_year_id': fiscalYearId, // Required for web app filtering
-            'source':
-                'mobile', // Identifies CalyMob submission (drives confirmation email)
-            'supporting_document_urls': <String>[],
-            'created_at': FieldValue.serverTimestamp(),
-            'updated_at': FieldValue.serverTimestamp(),
-          });
-
-      final expenseId = expenseRef.id;
-      debugPrint('✅ Demande créée: $expenseId');
-
-      if (photoFiles != null && photoFiles.isNotEmpty) {
-        final photoUrls = await _uploadPhotos(
-          clubId: clubId,
-          expenseId: expenseId,
-          photoFiles: photoFiles,
+      final queuedWrite = submission._createWrite;
+      final Future<void> confirmation;
+      if (queuedWrite == null) {
+        confirmation = submission._reference.set(data).then<void>(
+          (_) {
+            submission._confirmed = true;
+          },
+          onError: (Object error, StackTrace stack) {
+            // Only a rejected write can be attempted again. A timeout leaves
+            // the SDK write queued, so retain it through the next submit.
+            submission._createWrite = null;
+            Error.throwWithStackTrace(error, stack);
+          },
         );
-        await expenseRef.update({
-          'supporting_document_urls': photoUrls,
-          'updated_at': FieldValue.serverTimestamp(),
-        });
-        debugPrint('✅ ${photoUrls.length} photos uploadées');
+        submission._createWrite = confirmation;
+      } else {
+        confirmation = Future.any([
+          queuedWrite,
+          _confirmExistingClaim(submission, queuedWrite),
+        ]);
       }
-
-      return expenseId;
-    } catch (e) {
-      debugPrint('❌ Erreur création demande: $e');
+      await confirmation.timeout(_firestoreTimeout);
+    } on TimeoutException {
+      throw const ExpenseClaimNetworkException();
+    } on FirebaseException catch (error) {
+      if (_isTransient(error)) throw const ExpenseClaimNetworkException();
       rethrow;
     }
   }
 
-  /// Upload de photos vers Firebase Storage (contentType verplicht — MIME-rule)
-  Future<List<String>> _uploadPhotos({
-    required String clubId,
-    required String expenseId,
-    required List<File> photoFiles,
-  }) async {
-    if (kIsWeb) {
-      debugPrint('⚠️ Photo upload skipped on web platform');
-      return [];
+  Future<void> _confirmExistingClaim(
+    ExpenseClaimSubmission submission,
+    Future<void> queuedWrite,
+  ) async {
+    try {
+      final doc = await submission._reference.get(
+        const GetOptions(source: Source.server),
+      );
+      // A server read can still include local writes. Storage needs the
+      // committed document, and members may be denied reads of a missing one.
+      if (doc.exists &&
+          !doc.metadata.hasPendingWrites &&
+          doc.data()?['requester_id'] == submission._userId) {
+        submission._confirmed = true;
+        return;
+      }
+    } on FirebaseException {
+      // The original write is still the source of truth if the read fails.
     }
-    final storage = FirebaseStorage.instance;
-    final List<String> photoUrls = [];
-    for (int i = 0; i < photoFiles.length; i++) {
-      try {
-        final file = photoFiles[i];
-        final fileName =
-            'photo_${i + 1}_${DateTime.now().millisecondsSinceEpoch}.jpg';
-        final storageRef = storage.ref().child(
-          'clubs/$clubId/demandes/$expenseId/$fileName',
-        );
-        debugPrint('📤 Upload photo ${i + 1}/${photoFiles.length}: $fileName');
-        await storageRef.putFile(
-          file,
-          SettableMetadata(contentType: 'image/jpeg'),
-        );
-        final downloadUrl = await storageRef.getDownloadURL();
-        photoUrls.add(downloadUrl);
-        debugPrint('✅ Photo ${i + 1} uploadée');
-      } catch (e) {
-        debugPrint('❌ Erreur upload photo ${i + 1}: $e');
+    await queuedWrite;
+  }
+
+  Future<String> retryExpenseDocuments(
+    ExpenseDocumentsPending pending, {
+    required bool Function() isCurrentAccount,
+  }) =>
+      _sendDocuments(pending, isCurrentAccount);
+
+  Future<String> _sendDocuments(
+    ExpenseDocumentsPending pending,
+    bool Function() isCurrentAccount,
+  ) async {
+    _checkAccount(isCurrentAccount);
+    final submission = pending._submission;
+    final failedUploads = <int, XFile>{};
+    final uploadedUrls = [...pending.uploadedUrls];
+    final unlinkedUrls = [...pending.unlinkedUrls];
+
+    if (kIsWeb) {
+      failedUploads.addAll(pending._failedUploads);
+    } else {
+      final clubId = submission._clubId;
+      for (final entry in pending._failedUploads.entries) {
+        _checkAccount(isCurrentAccount);
+        try {
+          final url = await _uploadPhoto(
+            'clubs/$clubId/demandes/${submission.claimId}/photo_${entry.key + 1}.jpg',
+            File(entry.value.path),
+            isCurrentAccount,
+          );
+          uploadedUrls.add(url);
+          unlinkedUrls.add(url);
+        } catch (error) {
+          debugPrint('Erreur envoi justificatif : $error');
+          failedUploads[entry.key] = entry.value;
+        }
       }
     }
-    return photoUrls;
+
+    _checkAccount(isCurrentAccount);
+    if (unlinkedUrls.isNotEmpty) {
+      try {
+        await submission._reference.update({
+          'supporting_document_urls': FieldValue.arrayUnion(unlinkedUrls),
+          'updated_at': FieldValue.serverTimestamp(),
+        }).timeout(_firestoreTimeout);
+        unlinkedUrls.clear();
+      } catch (error) {
+        debugPrint('Erreur enregistrement des justificatifs : $error');
+      }
+    }
+
+    if (failedUploads.isNotEmpty || unlinkedUrls.isNotEmpty) {
+      throw ExpenseDocumentsPending._(
+        submission,
+        failedUploads,
+        uploadedUrls,
+        unlinkedUrls,
+      );
+    }
+    return submission.claimId;
+  }
+
+  Future<String> _uploadPhoto(
+    String path,
+    File file,
+    bool Function() isCurrentAccount,
+  ) async {
+    final ref = (_storage ?? FirebaseStorage.instance).ref(path);
+    const maxAttempts = 3;
+    for (var attempt = 1;; attempt++) {
+      _checkAccount(isCurrentAccount);
+      try {
+        final task =
+            ref.putFile(file, SettableMetadata(contentType: 'image/jpeg'));
+        var timedOut = false;
+        return await task.then((_) {
+          if (timedOut) throw TimeoutException('Envoi du justificatif expiré');
+          _checkAccount(isCurrentAccount);
+          return ref.getDownloadURL();
+        }).timeout(
+          _uploadTimeout,
+          onTimeout: () {
+            timedOut = true;
+            unawaited(_cancelUpload(task));
+            throw TimeoutException('Envoi du justificatif expiré');
+          },
+        );
+      } catch (error) {
+        if (attempt == maxAttempts || !_isTransient(error)) rethrow;
+        await Future<void>.delayed(_retryDelay * attempt);
+      }
+    }
+  }
+
+  Future<void> _cancelUpload(UploadTask task) async {
+    try {
+      await task.cancel().timeout(_uploadTimeout);
+    } catch (error) {
+      debugPrint('Erreur annulation de l’envoi : $error');
+    }
+  }
+
+  static bool _isTransient(Object error) =>
+      error is TimeoutException ||
+      error is SocketException ||
+      (error is FirebaseException &&
+          const {
+            'retry-limit-exceeded',
+            'network-request-failed',
+            'unavailable',
+            'deadline-exceeded',
+          }.contains(error.code));
+
+  static void _checkAccount(bool Function() isCurrentAccount) {
+    if (!isCurrentAccount()) throw StateError('Le compte a changé.');
   }
 
   /// Supprimer une demande (seulement si statut soumis/submitted)

@@ -15,8 +15,9 @@ import '../../providers/activity_provider.dart';
 import '../../providers/auth_provider.dart';
 import '../../providers/expense_provider.dart';
 import '../../providers/member_provider.dart';
-import '../../services/camera_permission_service.dart';
 import '../../services/boutique/member_missions_service.dart';
+import '../../services/camera_permission_service.dart';
+import '../../services/expense_service.dart';
 import '../../utils/amount_parser.dart';
 import '../../utils/currency_formatter.dart';
 import '../../utils/date_formatter.dart';
@@ -49,8 +50,12 @@ class _CreateExpenseScreenState extends State<CreateExpenseScreen> {
   ExpenseReimbursementType? _reimbursementType;
   ActivityItem? _activity;
   ExpenseActivitySummary? _activitySummary;
-  final List<File> _selectedPhotos = [];
+  final List<XFile> _selectedPhotos = [];
+  ExpenseClaimSubmission? _submission;
+  ExpenseDocumentsPending? _pendingDocuments;
+  bool _creationUnconfirmed = false;
   bool _isSubmitting = false;
+  bool _leaveDialogOpen = false;
   bool _linkBoutique = false;
   String? _boutiqueBatchId;
   Map<String, String> _boutiqueChoices = {};
@@ -88,6 +93,9 @@ class _CreateExpenseScreenState extends State<CreateExpenseScreen> {
       _activity = null;
       _activitySummary = null;
       _selectedPhotos.clear();
+      _submission = null;
+      _pendingDocuments = null;
+      _creationUnconfirmed = false;
       _boutiqueChoices.clear();
       _boutiqueBatchId = null;
       _linkBoutique = false;
@@ -99,6 +107,13 @@ class _CreateExpenseScreenState extends State<CreateExpenseScreen> {
       !_accountChanged &&
       _originatingUid != null &&
       context.read<AuthProvider>().currentUser?.uid == _originatingUid;
+
+  bool get _inputsLocked =>
+      _isSubmitting || _creationUnconfirmed || _pendingDocuments != null;
+
+  bool get _hasUnsentDocuments =>
+      _pendingDocuments != null ||
+      (_creationUnconfirmed && _selectedPhotos.isNotEmpty);
 
   Future<void> _chooseActivity() async {
     if (!_sameAccount) return;
@@ -135,7 +150,7 @@ class _CreateExpenseScreenState extends State<CreateExpenseScreen> {
         },
       ),
     );
-    if (!_sameAccount || choice == null) return;
+    if (!_sameAccount || _inputsLocked || choice == null) return;
     setState(() {
       _activity = choice.activity;
       _activitySummary = choice.summary;
@@ -185,7 +200,7 @@ class _CreateExpenseScreenState extends State<CreateExpenseScreen> {
       final data = await const MemberMissionsService().expenseOrders(
         FirebaseConfig.defaultClubId,
       );
-      if (_sameAccount) {
+      if (_sameAccount && !_inputsLocked && _linkBoutique) {
         setState(() {
           _boutiqueChoices = {
             for (final row in data['orders'] as List)
@@ -195,7 +210,7 @@ class _CreateExpenseScreenState extends State<CreateExpenseScreen> {
         });
       }
     } catch (_) {
-      if (mounted) {
+      if (mounted && _sameAccount && !_inputsLocked && _linkBoutique) {
         setState(() {
           _linkBoutique = false;
         });
@@ -222,7 +237,7 @@ class _CreateExpenseScreenState extends State<CreateExpenseScreen> {
       // Vérifier/demander la permission caméra avant la capture
       final hasPermission =
           await CameraPermissionService.handlePermissionWithDialog(context);
-      if (!hasPermission || !mounted) return;
+      if (!hasPermission || !_sameAccount || _inputsLocked) return;
 
       final XFile? photo = await _imagePicker.pickImage(
         source: ImageSource.camera,
@@ -231,9 +246,9 @@ class _CreateExpenseScreenState extends State<CreateExpenseScreen> {
         imageQuality: 85,
       );
 
-      if (photo != null) {
+      if (_sameAccount && !_inputsLocked && photo != null) {
         setState(() {
-          _selectedPhotos.add(File(photo.path));
+          _selectedPhotos.add(photo);
         });
       }
     } catch (e) {
@@ -256,9 +271,9 @@ class _CreateExpenseScreenState extends State<CreateExpenseScreen> {
         imageQuality: 85,
       );
 
-      if (photos.isNotEmpty) {
+      if (_sameAccount && !_inputsLocked && photos.isNotEmpty) {
         setState(() {
-          _selectedPhotos.addAll(photos.map((photo) => File(photo.path)));
+          _selectedPhotos.addAll(photos);
         });
       }
     } catch (e) {
@@ -312,7 +327,7 @@ class _CreateExpenseScreenState extends State<CreateExpenseScreen> {
       // certains OEMs (Samsung OneUI / Android 16).
       final hasPermission =
           await CameraPermissionService.handlePermissionWithDialog(context);
-      if (!hasPermission || !mounted) return;
+      if (!hasPermission || !_sameAccount || _inputsLocked) return;
 
       // cunning_document_scanner uses native iOS VisionKit / Android ML Kit
       // Returns List<String> with file paths on both platforms
@@ -329,7 +344,7 @@ class _CreateExpenseScreenState extends State<CreateExpenseScreen> {
         debugPrint('🔍 Scanner: Found ${scannedPaths.length} scanned pages');
 
         // Compress each scanned image
-        final List<File> compressedFiles = [];
+        final List<XFile> compressedFiles = [];
         for (final path in scannedPaths) {
           debugPrint('🔍 Scanner: Processing path: $path');
           final originalFile = File(path);
@@ -337,7 +352,7 @@ class _CreateExpenseScreenState extends State<CreateExpenseScreen> {
           if (await originalFile.exists()) {
             final compressedFile = await _compressImage(originalFile);
             if (compressedFile != null) {
-              compressedFiles.add(compressedFile);
+              compressedFiles.add(XFile(compressedFile.path));
               debugPrint(
                 '🔍 Scanner: Added compressed file: ${compressedFile.path}',
               );
@@ -347,6 +362,7 @@ class _CreateExpenseScreenState extends State<CreateExpenseScreen> {
           }
         }
 
+        if (!_sameAccount || _inputsLocked) return;
         debugPrint('🔍 Scanner: Total files to add: ${compressedFiles.length}');
         setState(() {
           _selectedPhotos.addAll(compressedFiles);
@@ -387,7 +403,7 @@ class _CreateExpenseScreenState extends State<CreateExpenseScreen> {
       builder: (context, child) {
         return Theme(
           data: Theme.of(context).copyWith(
-            colorScheme: ColorScheme.light(
+            colorScheme: const ColorScheme.light(
               primary: AppColors.middenblauw,
               onPrimary: Colors.white,
               surface: Colors.white,
@@ -399,7 +415,10 @@ class _CreateExpenseScreenState extends State<CreateExpenseScreen> {
       },
     );
 
-    if (picked != null && picked != _selectedDate) {
+    if (_sameAccount &&
+        !_inputsLocked &&
+        picked != null &&
+        picked != _selectedDate) {
       setState(() {
         _selectedDate = picked;
       });
@@ -407,91 +426,135 @@ class _CreateExpenseScreenState extends State<CreateExpenseScreen> {
   }
 
   Future<void> _handleSubmit() async {
-    if (!_sameAccount) return;
-    if (!_formKey.currentState!.validate()) {
-      return;
-    }
+    if (!_sameAccount || _isSubmitting) return;
 
-    if ((_linkBoutique && _boutiqueBatchId == null) ||
-        ((_linkBoutique || widget.boutiqueBatchId != null) &&
-            _selectedPhotos.isEmpty)) {
-      ScaffoldMessenger.of(context).showSnackBar(
-        const SnackBar(
-          content: Text(
-            'Choisissez la commande Boutique et ajoutez le ticket, ou désactivez le lien facultatif.',
-          ),
-        ),
-      );
-      return;
-    }
-    // Note: Photos sont optionnelles (web browser ne supporte pas toujours la caméra)
-    // if (_selectedPhotos.isEmpty) {
-    //   ScaffoldMessenger.of(context).showSnackBar(
-    //     const SnackBar(
-    //       content: Text('⚠️ Veuillez ajouter au moins un justificatif'),
-    //       backgroundColor: Colors.orange,
-    //     ),
-    //   );
-    //   return;
-    // }
-
-    setState(() {
-      _isSubmitting = true;
-    });
-
-    try {
-      final authProvider = context.read<AuthProvider>();
-      final expenseProvider = context.read<ExpenseProvider>();
-      final memberProvider = context.read<MemberProvider>();
-      final clubId = FirebaseConfig.defaultClubId;
-      final userId = _originatingUid!;
-      // Haal naam uit MemberProvider (displayName), fallback naar auth displayName of email
-      final userName = memberProvider.displayName.isNotEmpty
-          ? memberProvider.displayName
-          : (authProvider.displayName ??
-              authProvider.currentUser?.email ??
-              'Utilisateur');
-
-      final montant = parseAmount(_montantController.text)!;
-      final description = _descriptionController.text.trim();
-
-      await expenseProvider.createExpense(
-        clubId: clubId,
-        userId: userId,
-        userName: userName,
-        montant: montant,
-        description: description,
-        dateDepense: _selectedDate,
-        operationId: _activity?.operation?.id,
-        piscineSessionId: _activity?.piscineSession?.id,
-        operationTitle: _activity?.titre,
-        reimbursementType: _reimbursementType?.code,
-        photoFiles: _selectedPhotos,
-        boutiqueSupplierBatchId: _linkBoutique ? _boutiqueBatchId : null,
-      );
-
-      if (mounted) {
+    final pending = _pendingDocuments;
+    if (pending == null) {
+      if (!_formKey.currentState!.validate()) return;
+      if ((_linkBoutique && _boutiqueBatchId == null) ||
+          ((_linkBoutique || widget.boutiqueBatchId != null) &&
+              _selectedPhotos.isEmpty)) {
         ScaffoldMessenger.of(context).showSnackBar(
           const SnackBar(
-            content: Text('✅ Demande créée avec succès'),
-            backgroundColor: Colors.green,
+            content: Text(
+              'Choisissez la commande Boutique et ajoutez le ticket, ou désactivez le lien facultatif.',
+            ),
           ),
         );
-        Navigator.pop(context);
-      }
-    } catch (e) {
-      if (mounted) {
-        ScaffoldMessenger.of(context).showSnackBar(
-          SnackBar(content: Text('Erreur: $e'), backgroundColor: Colors.red),
-        );
-      }
-    } finally {
-      if (mounted) {
-        setState(() {
-          _isSubmitting = false;
-        });
+        return;
       }
     }
+
+    FocusScope.of(context).unfocus();
+    setState(() => _isSubmitting = true);
+    try {
+      final expenseProvider = context.read<ExpenseProvider>();
+      if (pending != null) {
+        await expenseProvider.retryExpenseDocuments(
+          pending,
+          isCurrentAccount: () => _sameAccount,
+        );
+      } else {
+        final authProvider = context.read<AuthProvider>();
+        final memberProvider = context.read<MemberProvider>();
+        final userName = memberProvider.displayName.isNotEmpty
+            ? memberProvider.displayName
+            : (authProvider.displayName ??
+                authProvider.currentUser?.email ??
+                'Utilisateur');
+
+        await expenseProvider.createExpense(
+          submission: _submission ??= expenseProvider.startExpenseSubmission(
+            FirebaseConfig.defaultClubId,
+            _originatingUid!,
+          ),
+          isCurrentAccount: () => _sameAccount,
+          userName: userName,
+          montant: parseAmount(_montantController.text)!,
+          description: _descriptionController.text.trim(),
+          dateDepense: _selectedDate,
+          operationId: _activity?.operation?.id,
+          piscineSessionId: _activity?.piscineSession?.id,
+          operationTitle: _activity?.titre,
+          reimbursementType: _reimbursementType?.code,
+          photoFiles: List.of(_selectedPhotos),
+          boutiqueSupplierBatchId: _linkBoutique ? _boutiqueBatchId : null,
+        );
+      }
+
+      if (!mounted || !_sameAccount) return;
+      ScaffoldMessenger.of(context).showSnackBar(
+        const SnackBar(
+          content: Text('✅ Demande créée avec succès'),
+          backgroundColor: Colors.green,
+        ),
+      );
+      Navigator.pop(context);
+    } on ExpenseDocumentsPending catch (pending) {
+      if (!_sameAccount) return;
+      setState(() {
+        _creationUnconfirmed = false;
+        _pendingDocuments = pending;
+      });
+    } on ExpenseClaimNetworkException {
+      if (!_sameAccount) return;
+      setState(() => _creationUnconfirmed = true);
+    } catch (e) {
+      if (!mounted || !_sameAccount) return;
+      setState(() => _creationUnconfirmed = false);
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(content: Text('Erreur : $e'), backgroundColor: Colors.red),
+      );
+    } finally {
+      if (mounted) setState(() => _isSubmitting = false);
+    }
+  }
+
+  String? get _submissionMessage {
+    final pending = _pendingDocuments;
+    if (pending == null) {
+      return _creationUnconfirmed
+          ? const ExpenseClaimNetworkException().toString()
+          : null;
+    }
+    final failed = pending.failedFiles.length;
+    final unlinked = pending.unlinkedUrls.length;
+    return [
+      'Votre demande a été créée.',
+      if (failed == 1) '1 justificatif n’a pas été envoyé.',
+      if (failed > 1) '$failed justificatifs n’ont pas été envoyés.',
+      if (unlinked == 1) '1 justificatif envoyé reste à joindre à la demande.',
+      if (unlinked > 1)
+        '$unlinked justificatifs envoyés restent à joindre à la demande.',
+      if (kIsWeb) 'L’envoi de justificatifs est indisponible sur le Web.',
+    ].join(' ');
+  }
+
+  Future<void> _confirmLeave() async {
+    if (_leaveDialogOpen) return;
+    _leaveDialogOpen = true;
+    final leave = await showDialog<bool>(
+      context: context,
+      builder: (context) => AlertDialog(
+        title: const Text('Quitter la demande ?'),
+        content: const Text(
+          'Il reste des justificatifs à envoyer ou à joindre. '
+          'Si vous quittez le formulaire, vous ne pourrez plus reprendre cet envoi.',
+        ),
+        actions: [
+          TextButton(
+            onPressed: () => Navigator.pop(context, false),
+            child: const Text('Rester'),
+          ),
+          TextButton(
+            onPressed: () => Navigator.pop(context, true),
+            child: const Text('Quitter'),
+          ),
+        ],
+      ),
+    );
+    _leaveDialogOpen = false;
+    if (mounted && leave == true) Navigator.pop(context);
   }
 
   Widget _buildRoundButton({
@@ -533,6 +596,19 @@ class _CreateExpenseScreenState extends State<CreateExpenseScreen> {
         ),
       );
     }
+    return PopScope(
+      canPop: !_isSubmitting && !_hasUnsentDocuments,
+      onPopInvokedWithResult: (didPop, _) {
+        if (!didPop && !_isSubmitting && _hasUnsentDocuments) {
+          _confirmLeave();
+        }
+      },
+      child: _buildForm(),
+    );
+  }
+
+  Widget _buildForm() {
+    final submissionMessage = _submissionMessage;
     return OceanGradientBackground(
       creatures: CreatureSet.bubbles,
       opacity: 0.5,
@@ -563,10 +639,10 @@ class _CreateExpenseScreenState extends State<CreateExpenseScreen> {
                     child: Container(
                       padding: const EdgeInsets.all(16),
                       decoration: BoxDecoration(
-                        color: AppColors.lichtblauw.withOpacity(0.3),
+                        color: AppColors.lichtblauw.withValues(alpha: 0.3),
                         borderRadius: BorderRadius.circular(16),
                         border: Border.all(
-                          color: AppColors.lichtblauw.withOpacity(0.5),
+                          color: AppColors.lichtblauw.withValues(alpha: 0.5),
                         ),
                       ),
                       child: Form(
@@ -580,7 +656,7 @@ class _CreateExpenseScreenState extends State<CreateExpenseScreen> {
                               isExpanded: true,
                               decoration: InputDecoration(
                                 labelText: 'Type de remboursement',
-                                prefixIcon: Icon(
+                                prefixIcon: const Icon(
                                   Icons.tune,
                                   color: AppColors.middenblauw,
                                 ),
@@ -596,7 +672,7 @@ class _CreateExpenseScreenState extends State<CreateExpenseScreen> {
                                           'clear-expense-reimbursement-type',
                                         ),
                                         tooltip: 'Effacer le type',
-                                        onPressed: _isSubmitting
+                                        onPressed: _inputsLocked
                                             ? null
                                             : () =>
                                                 _changeReimbursementType(null),
@@ -612,7 +688,7 @@ class _CreateExpenseScreenState extends State<CreateExpenseScreen> {
                                     ),
                                   )
                                   .toList(),
-                              onChanged: _isSubmitting
+                              onChanged: _inputsLocked
                                   ? null
                                   : _changeReimbursementType,
                             ),
@@ -642,7 +718,7 @@ class _CreateExpenseScreenState extends State<CreateExpenseScreen> {
                                         key: const ValueKey(
                                           'expense-selected-expected-amount',
                                         ),
-                                        style: TextStyle(
+                                        style: const TextStyle(
                                           color: AppColors.donkerblauw,
                                           fontWeight: FontWeight.w600,
                                         ),
@@ -650,7 +726,7 @@ class _CreateExpenseScreenState extends State<CreateExpenseScreen> {
                                   ],
                                 ),
                                 trailing: const Icon(Icons.expand_more),
-                                onTap: _isSubmitting ? null : _chooseActivity,
+                                onTap: _inputsLocked ? null : _chooseActivity,
                               ),
                             ],
 
@@ -667,7 +743,7 @@ class _CreateExpenseScreenState extends State<CreateExpenseScreen> {
                                 ),
                                 value: _linkBoutique,
                                 onChanged:
-                                    _isSubmitting ? null : _chooseBoutique,
+                                    _inputsLocked ? null : _chooseBoutique,
                               ),
                               if (_linkBoutique) ...[
                                 const SizedBox(height: 12),
@@ -690,9 +766,11 @@ class _CreateExpenseScreenState extends State<CreateExpenseScreen> {
                                         ),
                                       )
                                       .toList(),
-                                  onChanged: (value) => setState(() {
-                                    _boutiqueBatchId = value;
-                                  }),
+                                  onChanged: _inputsLocked
+                                      ? null
+                                      : (value) => setState(() {
+                                            _boutiqueBatchId = value;
+                                          }),
                                 ),
                               ],
                             ],
@@ -701,6 +779,9 @@ class _CreateExpenseScreenState extends State<CreateExpenseScreen> {
 
                             TextFormField(
                               controller: _montantController,
+                              readOnly: _inputsLocked,
+                              autovalidateMode:
+                                  AutovalidateMode.onUserInteraction,
                               onChanged: (_) {
                                 if (_expectedRefund != null) setState(() {});
                               },
@@ -710,7 +791,7 @@ class _CreateExpenseScreenState extends State<CreateExpenseScreen> {
                               ),
                               decoration: InputDecoration(
                                 hintText: 'Montant (€)',
-                                prefixIcon: Icon(
+                                prefixIcon: const Icon(
                                   Icons.euro,
                                   color: AppColors.middenblauw,
                                 ),
@@ -775,6 +856,9 @@ class _CreateExpenseScreenState extends State<CreateExpenseScreen> {
                             // Description
                             TextFormField(
                               controller: _descriptionController,
+                              readOnly: _inputsLocked,
+                              autovalidateMode:
+                                  AutovalidateMode.onUserInteraction,
                               textCapitalization: TextCapitalization.sentences,
                               maxLines: 2,
                               textInputAction: TextInputAction.done,
@@ -782,7 +866,7 @@ class _CreateExpenseScreenState extends State<CreateExpenseScreen> {
                                   FocusScope.of(context).unfocus(),
                               decoration: InputDecoration(
                                 hintText: 'Description de la dépense',
-                                prefixIcon: Icon(
+                                prefixIcon: const Icon(
                                   Icons.description,
                                   color: AppColors.middenblauw,
                                 ),
@@ -807,7 +891,7 @@ class _CreateExpenseScreenState extends State<CreateExpenseScreen> {
 
                             // Date de la dépense
                             InkWell(
-                              onTap: _selectDate,
+                              onTap: _inputsLocked ? null : _selectDate,
                               borderRadius: BorderRadius.circular(12),
                               child: Container(
                                 padding: const EdgeInsets.symmetric(
@@ -823,7 +907,7 @@ class _CreateExpenseScreenState extends State<CreateExpenseScreen> {
                                 ),
                                 child: Row(
                                   children: [
-                                    Icon(
+                                    const Icon(
                                       Icons.calendar_today,
                                       color: AppColors.middenblauw,
                                     ),
@@ -860,13 +944,13 @@ class _CreateExpenseScreenState extends State<CreateExpenseScreen> {
                                     icon: Icons.document_scanner,
                                     label: 'Scanner',
                                     onPressed:
-                                        _isSubmitting ? null : _scanDocument,
+                                        _inputsLocked ? null : _scanDocument,
                                   ),
                                 // Photo button
                                 _buildRoundButton(
                                   icon: Icons.camera_alt,
                                   label: 'Photo',
-                                  onPressed: _isSubmitting
+                                  onPressed: _inputsLocked
                                       ? null
                                       : _pickImageFromCamera,
                                 ),
@@ -874,7 +958,7 @@ class _CreateExpenseScreenState extends State<CreateExpenseScreen> {
                                 _buildRoundButton(
                                   icon: Icons.photo_library,
                                   label: 'Galerie',
-                                  onPressed: _isSubmitting
+                                  onPressed: _inputsLocked
                                       ? null
                                       : _pickImageFromGallery,
                                 ),
@@ -909,7 +993,7 @@ class _CreateExpenseScreenState extends State<CreateExpenseScreen> {
                                       ClipRRect(
                                         borderRadius: BorderRadius.circular(8),
                                         child: Image.file(
-                                          _selectedPhotos[index],
+                                          File(_selectedPhotos[index].path),
                                           width: double.infinity,
                                           height: double.infinity,
                                           fit: BoxFit.cover,
@@ -919,7 +1003,9 @@ class _CreateExpenseScreenState extends State<CreateExpenseScreen> {
                                         top: 4,
                                         right: 4,
                                         child: InkWell(
-                                          onTap: () => _removePhoto(index),
+                                          onTap: _inputsLocked
+                                              ? null
+                                              : () => _removePhoto(index),
                                           child: Container(
                                             padding: const EdgeInsets.all(4),
                                             decoration: const BoxDecoration(
@@ -952,34 +1038,52 @@ class _CreateExpenseScreenState extends State<CreateExpenseScreen> {
                               const SizedBox(height: 24),
                             ],
 
-                            // Submit button - round blue
-                            Center(
-                              child: FloatingActionButton.extended(
-                                onPressed: _isSubmitting ? null : _handleSubmit,
-                                backgroundColor: AppColors.middenblauw,
-                                icon: _isSubmitting
-                                    ? const SizedBox(
-                                        width: 20,
-                                        height: 20,
-                                        child: CircularProgressIndicator(
+                            if (submissionMessage != null) ...[
+                              Semantics(
+                                liveRegion: true,
+                                child: Text(
+                                  submissionMessage,
+                                  style: const TextStyle(color: Colors.white),
+                                ),
+                              ),
+                              const SizedBox(height: 12),
+                            ],
+
+                            if (!kIsWeb || _pendingDocuments == null)
+                              Center(
+                                child: FloatingActionButton.extended(
+                                  onPressed:
+                                      _isSubmitting ? null : _handleSubmit,
+                                  backgroundColor: AppColors.middenblauw,
+                                  icon: _isSubmitting
+                                      ? const SizedBox(
+                                          width: 20,
+                                          height: 20,
+                                          child: CircularProgressIndicator(
+                                            color: Colors.white,
+                                            strokeWidth: 2,
+                                          ),
+                                        )
+                                      : const Icon(
+                                          Icons.send,
                                           color: Colors.white,
-                                          strokeWidth: 2,
                                         ),
-                                      )
-                                    : const Icon(
-                                        Icons.send,
-                                        color: Colors.white,
-                                      ),
-                                label: Text(
-                                  _isSubmitting ? 'Envoi...' : 'Soumettre',
-                                  style: const TextStyle(
-                                    fontSize: 16,
-                                    fontWeight: FontWeight.bold,
-                                    color: Colors.white,
+                                  label: Text(
+                                    _isSubmitting
+                                        ? 'Envoi...'
+                                        : _pendingDocuments != null
+                                            ? "Réessayer l'envoi"
+                                            : _creationUnconfirmed
+                                                ? 'Réessayer'
+                                                : 'Soumettre',
+                                    style: const TextStyle(
+                                      fontSize: 16,
+                                      fontWeight: FontWeight.bold,
+                                      color: Colors.white,
+                                    ),
                                   ),
                                 ),
                               ),
-                            ),
                           ],
                         ),
                       ),
