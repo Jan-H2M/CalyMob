@@ -26,13 +26,19 @@ only to `jan@h2m.ai`. When pressed it:
 6. `minSupportedVersion`, `forceRefresh: false`, and `message: null` are
    preserved as before.
 
-Firestore rules (`firestore.rules`, **not yet deployed**) now restrict writes
-to `settings/app_version` to `request.auth.token.email == 'jan@h2m.ai'`.
-Deploy from CalyCompta when ready.
+Firestore rules restrict writes to `settings/app_version` to
+`request.auth.token.email == 'jan@h2m.ai'`.
 
-**Status as of 2026-11-29:** merged to `dev` on 2026-11-29. The Firestore
-rules change is **not yet deployed**. This change is **not yet included in a
-store build**.
+**Status as of 2026-11-29 (superseded 2026-12-01):** merged to `dev` on
+2026-11-29. At that time the Firestore rules change was not yet deployed,
+and the feature was not yet included in a store build.
+
+**Status as of 2026-12-01 07:15:11 (Europe/Brussels):** the Firestore rules
+change was deployed to production project `calycompta` (release
+`cloud.firestore`, ruleset `6af55368-0344-48a9-a276-c921808b4511`). The
+read rule is unchanged: all signed-in users can still read
+`settings/app_version`. The store-sync button itself is still not included
+in a store build.
 
 ## 1.30.9 (551) store release — Android live, iOS submission blocked
 
