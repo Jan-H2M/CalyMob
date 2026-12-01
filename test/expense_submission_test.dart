@@ -8,6 +8,9 @@ import 'package:calymob/providers/expense_provider.dart';
 import 'package:calymob/providers/member_provider.dart';
 import 'package:calymob/screens/expenses/create_expense_screen.dart';
 import 'package:calymob/screens/expenses/edit_expense_screen.dart';
+import 'package:calymob/screens/expenses/expense_detail_screen.dart';
+import 'package:calymob/screens/expenses/expense_receipt_warning.dart';
+import 'package:calymob/services/expense_receipt_image.dart';
 import 'package:calymob/services/expense_service.dart';
 import 'package:cloud_firestore/cloud_firestore.dart';
 import 'package:fake_cloud_firestore/fake_cloud_firestore.dart';
@@ -23,6 +26,14 @@ import 'package:provider/provider.dart';
 const _club = FirebaseConfig.defaultClubId;
 const _claimsPath = 'clubs/$_club/expense_claims';
 const _uid = 'member';
+const _jpegAsset = 'assets/images/logo-horizontal.jpg';
+final _jpegBytes = File(_jpegAsset).readAsBytesSync();
+
+class _PreparedReceipts extends ExpenseReceiptImage {
+  @override
+  Future<XFile> prepare(XFile file) async =>
+      XFile.fromData(_jpegBytes, path: file.path);
+}
 
 FirebaseException _storageError(String code) =>
     FirebaseException(plugin: 'firebase_storage', code: code);
@@ -37,6 +48,7 @@ class _Storage extends Fake implements FirebaseStorage {
   final manualUploads = <String>{};
   final uploads = <_Upload>[];
   final urlCalls = <String>[];
+  final committedPaths = <String>{};
   Future<String> Function(String)? urlLookup;
   int cancellations = 0;
   int unsubscribed = 0;
@@ -75,12 +87,20 @@ class _StorageRef extends Fake implements Reference {
   }
 
   @override
+  Future<FullMetadata> getMetadata() async {
+    if (storage.committedPaths.contains(path)) return _ExistingMetadata();
+    throw _storageError('object-not-found');
+  }
+
+  @override
   Future<String> getDownloadURL() async {
     storage.urlCalls.add(path);
     final lookup = storage.urlLookup;
     return lookup == null ? _Storage.url(path) : await lookup(path);
   }
 }
+
+class _ExistingMetadata extends Fake implements FullMetadata {}
 
 class _UploadSnapshot extends Fake implements TaskSnapshot {
   _UploadSnapshot(this.bytesTransferred);
@@ -135,9 +155,11 @@ class _Firestore extends FakeFirebaseFirestore {
   Completer<void>? writeGate;
   Completer<void>? acknowledgementGate;
   Completer<void>? updateGate;
+  Completer<void>? updateStarted;
   int createAttempts = 0;
   int serverReads = 0;
   int updateFailures = 0;
+  int linkDenials = 0;
 
   CollectionReference<Map<String, dynamic>> get claims =>
       super.collection(_claimsPath);
@@ -183,6 +205,14 @@ class _ClaimReference extends Fake
   }
 
   @override
+  Stream<DocumentSnapshot<Map<String, dynamic>>> snapshots({
+    bool includeMetadataChanges = false,
+    ListenSource source = ListenSource.defaultSource,
+  }) =>
+      delegate.snapshots(
+          includeMetadataChanges: includeMetadataChanges, source: source);
+
+  @override
   Future<void> set(Map<String, dynamic> data, [SetOptions? options]) async {
     db.createAttempts++;
     await db.writeGate?.future;
@@ -204,19 +234,34 @@ class _ClaimReference extends Fake
       db.updateFailures--;
       throw FirebaseException(plugin: 'cloud_firestore', code: 'unavailable');
     }
+    if (db.updateStarted?.isCompleted == false) db.updateStarted!.complete();
     await db.updateGate?.future;
+    if ((await delegate.get()).data()?['status'] == 'approved') {
+      db.linkDenials++;
+      throw FirebaseException(
+          plugin: 'cloud_firestore', code: 'permission-denied');
+    }
     await delegate.update(data);
   }
 }
 
 class _User extends Fake implements User {
+  _User(this.uid);
+
   @override
-  String get uid => _uid;
+  final String uid;
 }
 
 class _Auth extends ChangeNotifier implements AuthProvider {
+  String _currentUid = _uid;
+
   @override
-  User get currentUser => _User();
+  User get currentUser => _User(_currentUid);
+
+  void changeAccount(String uid) {
+    _currentUid = uid;
+    notifyListeners();
+  }
 
   @override
   dynamic noSuchMethod(Invocation invocation) => super.noSuchMethod(invocation);
@@ -233,12 +278,14 @@ class _Member extends ChangeNotifier implements MemberProvider {
 Future<void> _openForm(
   WidgetTester tester,
   ExpenseService service,
-  Widget form,
-) async {
+  Widget form, {
+  _Auth? auth,
+}) async {
   await tester.pumpWidget(
     MultiProvider(
       providers: [
-        ChangeNotifierProvider<AuthProvider>(create: (_) => _Auth()),
+        ChangeNotifierProvider<AuthProvider>(create: (_) => auth ?? _Auth()),
+        Provider<ExpenseReceiptImage>(create: (_) => _PreparedReceipts()),
         ChangeNotifierProvider<MemberProvider>(create: (_) => _Member()),
         ChangeNotifierProvider(
           create: (_) => ExpenseProvider(expenseService: service),
@@ -283,8 +330,8 @@ void main() {
   late ExpenseService service;
   late ExpenseClaimSubmission submission;
   const firestoreTimeout = Duration(milliseconds: 50);
-  final first = XFile('/first.jpg');
-  final second = XFile('/second.jpg');
+  final first = XFile.fromData(_jpegBytes, path: '/first.jpg');
+  final second = XFile.fromData(_jpegBytes, path: '/second.jpg');
 
   setUp(() {
     db = _Firestore();
@@ -344,7 +391,13 @@ void main() {
 
     final failure = await pending(submit([first, second]));
     expect(failure.uploadedUrls, [url(1)]);
+    expect(
+        expenseReceiptWarningBody(failure, newlyCreated: true),
+        "Votre demande est créée, mais 1 justificatif sur 2 n'a pas été envoyé. "
+        'Réessayez dès que vous avez une bonne connexion.');
     expect(failure.failedFiles, [second]);
+    expect(expenseReceiptWarningBody(failure, newlyCreated: true, web: true),
+        contains('indisponible sur le Web'));
     expect(failure.unlinkedUrls, isEmpty);
     expect((await readClaim())['supporting_document_urls'], [url(1)]);
     expect(
@@ -362,6 +415,10 @@ void main() {
     }
     final failure = await pending(submit([first, second]));
     expect(failure.failedFiles, [first, second]);
+    expect(
+        expenseReceiptWarningBody(failure, newlyCreated: true),
+        "Votre demande est créée, mais 2 justificatifs sur 2 n'ont pas été envoyés. "
+        'Réessayez dès que vous avez une bonne connexion.');
     expect(failure.uploadedUrls, isEmpty);
     expect((await readClaim())['supporting_document_urls'], isEmpty);
 
@@ -408,9 +465,22 @@ void main() {
       storage.errors[first.path] = _storageError(code);
       final failure = await pending(submit([first]));
       expect(failure.failedFiles, [first]);
+      final message = expenseReceiptWarningBody(failure, newlyCreated: true);
+      expect(message,
+          contains('Vérifiez le format des justificatifs et vos droits'));
+      expect(message, isNot(contains('connexion')));
       expect(storage.attempts, [first.path]);
     });
   }
+
+  test('refuses non-JPEG content before it reaches Storage', () async {
+    final invalid = XFile.fromData(Uint8List.fromList([0x89, 0x50, 0x4e, 0x47]),
+        path: 'image.jpg');
+    final failure = await pending(submit([invalid]));
+    expect(failure.failedFiles, [invalid]);
+    expect(failure.hasNonNetworkFailure, isTrue);
+    expect(storage.attempts, isEmpty);
+  });
 
   testWidgets('a slow upload with steady progress finishes in one attempt',
       (tester) async {
@@ -571,6 +641,8 @@ void main() {
     await tester.enterText(find.byType(TextFormField).at(1), 'Entrées du site');
     await _press(tester, 'Soumettre');
     expect(find.textContaining('Connexion indisponible'), findsOneWidget);
+    expect(find.text('Demande non confirmée'), findsOneWidget);
+    expect(find.textContaining('Votre demande est créée'), findsNothing);
     await _press(tester, 'Réessayer');
     expect(find.textContaining('Connexion indisponible'), findsOneWidget);
     expect(db.createAttempts, 1);
@@ -589,8 +661,8 @@ void main() {
   testWidgets(
       'keeps an incomplete Boutique claim open and warns before leaving',
       (tester) async {
-    const good = 'assets/images/logo-horizontal.jpg';
-    const bad = 'assets/images/logo-vertical.png';
+    const good = _jpegAsset;
+    const bad = 'assets/login.jpeg';
     const picker = MethodChannel('plugins.flutter.io/image_picker');
     final messenger = tester.binding.defaultBinaryMessenger;
     messenger.setMockMethodCallHandler(picker, (call) async {
@@ -621,7 +693,8 @@ void main() {
     await _press(tester, 'Soumettre');
     await _finishTransition(tester);
 
-    expect(find.textContaining('1 justificatif n’a pas été envoyé'),
+    expect(find.text('Justificatifs non envoyés'), findsOneWidget);
+    expect(find.textContaining("1 justificatif sur 2 n'a pas été envoyé"),
         findsOneWidget);
     expect(find.textContaining('Demande créée avec succès'), findsNothing);
     expect(
@@ -635,6 +708,8 @@ void main() {
     await tester.binding.handlePopRoute();
     await _finishTransition(tester);
     expect(find.text('Quitter la demande ?'), findsOneWidget);
+    expect(
+        find.textContaining('depuis le détail de la demande'), findsOneWidget);
     await tester.tap(find.text('Rester'));
     await _finishTransition(tester);
 
@@ -645,6 +720,220 @@ void main() {
     expect(db.createAttempts, 1);
     expect(storage.attempts, [good, bad, bad]);
     expect((await readClaim())['supporting_document_urls'], hasLength(2));
+  });
+
+  Future<ExpenseClaim> seedClaim({
+    String owner = _uid,
+    String status = 'submitted',
+    List<String> urls = const [],
+    List<Map<String, String>> documents = const [],
+  }) async {
+    final ref = db.claims.doc('existing-claim');
+    await ref.set({
+      'club_id': _club,
+      'requester_id': owner,
+      'status': status,
+      'description': 'Ticket Boutique',
+      'amount': 24,
+      'supporting_document_urls': urls,
+      'supporting_documents': documents,
+    });
+    return ExpenseClaim.fromFirestore(await ref.get());
+  }
+
+  Future<void> tapDetail(WidgetTester tester, String label) async {
+    final button = find.text(label);
+    await tester.ensureVisible(button);
+    await tester.tap(button);
+    await _finishTransition(tester);
+  }
+
+  Future<void> selectDetailReceipt(WidgetTester tester,
+      {bool settle = true}) async {
+    const picker = MethodChannel('plugins.flutter.io/image_picker');
+    final messenger = tester.binding.defaultBinaryMessenger;
+    messenger.setMockMethodCallHandler(picker, (call) async {
+      expectSync(call.method, 'pickMultiImage');
+      return [_jpegAsset];
+    });
+    addTearDown(() => messenger.setMockMethodCallHandler(picker, null));
+    await tapDetail(tester, 'Ajouter un justificatif');
+    await tester
+        .tap(find.widgetWithIcon(FloatingActionButton, Icons.photo_library));
+    await tester.pump();
+    if (settle) {
+      await _finishTransition(tester);
+      await _finishTransition(tester);
+    }
+  }
+
+  testWidgets(
+      'adds and displays receipts on the same claim without overwriting photo_1.jpg',
+      (tester) async {
+    const original =
+        'https://storage.test/clubs/$_club/demandes/existing-claim/photo_1.jpg';
+    final claim = await seedClaim(urls: [original]);
+    await _openForm(tester, service, ExpenseDetailScreen(expense: claim));
+    expect(find.text('Justificatifs (1)'), findsOneWidget);
+
+    storage.errors[_jpegAsset] = _storageError('unauthorized');
+    await selectDetailReceipt(tester);
+    final retryPath = storage.paths.single;
+    expect(find.text('Justificatifs non envoyés'), findsOneWidget);
+    expect(find.textContaining('Justificatifs ajoutés'), findsNothing);
+    await tester.binding.handlePopRoute();
+    await _finishTransition(tester);
+    expect(find.text('Quitter la demande ?'), findsOneWidget);
+    await tapDetail(tester, 'Rester');
+
+    storage.errors.clear();
+    await tapDetail(tester, "Réessayer l'envoi");
+    expect(find.text('Justificatifs (2)'), findsOneWidget);
+    expect(find.text('Justificatifs ajoutés à la demande.'), findsOneWidget);
+    expect(storage.paths, [retryPath, retryPath]);
+    expect(
+        retryPath, startsWith('clubs/$_club/demandes/existing-claim/receipt_'));
+    expect(retryPath, endsWith('_1.jpg'));
+    expect((await readClaim())['supporting_document_urls'],
+        [original, _Storage.url(retryPath)]);
+
+    await tester.pump(const Duration(seconds: 5));
+    await _finishTransition(tester);
+    await selectDetailReceipt(tester);
+    expect(storage.paths.last, isNot(retryPath));
+    expect(find.text('Justificatifs (3)'), findsOneWidget);
+    expect(db.createAttempts, 0);
+  });
+
+  test('recovers a later upload already committed when its reply was lost',
+      () async {
+    final claim = await seedClaim();
+    storage.errors[first.path] = _storageError('unauthorized');
+    late ExpenseDocumentsPending failure;
+    try {
+      await service.addExpenseDocuments(
+        expense: claim,
+        photoFiles: [first],
+        isCurrentAccount: () => true,
+      );
+      fail('Expected incomplete later upload');
+    } on ExpenseDocumentsPending catch (error) {
+      failure = error;
+    }
+    final path = storage.paths.single;
+    storage.committedPaths.add(path);
+    expect(await retry(failure), claim.id);
+    expect(storage.paths, [path]);
+    expect(
+        (await readClaim())['supporting_document_urls'], [_Storage.url(path)]);
+  });
+
+  test('permission-denied linking produces a terminal result', () async {
+    final claim = await seedClaim();
+    final gate = db.updateGate = Completer<void>();
+    final updateStarted = db.updateStarted = Completer<void>();
+    final result = service.addExpenseDocuments(
+      expense: claim,
+      photoFiles: [first],
+      isCurrentAccount: () => true,
+    );
+    final failedResult = expectLater(
+        result,
+        throwsA(
+          isA<ExpenseDocumentsPending>()
+              .having((error) => error.linkDenied, 'linkDenied', isTrue),
+        ));
+    await updateStarted.future;
+    await db.claims.doc(claim.id).update({'status': 'approved'});
+    gate.complete();
+    await failedResult;
+    expect(db.linkDenials, 1);
+    expect(storage.attempts, [first.path]);
+  });
+
+  for (final (owner, status, canAdd) in [
+    ('other-member', 'submitted', false),
+    (_uid, 'approved', false),
+    (_uid, 'draft', true),
+  ]) {
+    testWidgets('receipt eligibility for $owner / $status', (tester) async {
+      final claim = await seedClaim(owner: owner, status: status);
+      await _openForm(tester, service, ExpenseDetailScreen(expense: claim));
+      expect(find.text('Aucun justificatif reçu'), findsOneWidget);
+      expect(find.text('Ajouter un justificatif'),
+          canAdd ? findsOneWidget : findsNothing);
+    });
+  }
+
+  testWidgets('a switched account cannot link the in-flight receipt',
+      (tester) async {
+    final auth = _Auth();
+    final claim = await seedClaim();
+    storage.manualUploads.add(_jpegAsset);
+    await _openForm(tester, service, ExpenseDetailScreen(expense: claim),
+        auth: auth);
+    await selectDetailReceipt(tester);
+    expect(storage.attempts, [_jpegAsset]);
+
+    auth.changeAccount('other-member');
+    await tester.pump();
+    storage.uploads.single.succeed();
+    await _finishTransition(tester);
+
+    expect(find.textContaining('Le compte a changé'), findsOneWidget);
+    expect(find.textContaining('Justificatifs ajoutés'), findsNothing);
+    expect((await readClaim())['supporting_document_urls'], isEmpty);
+  });
+
+  testWidgets('shows an admin PDF when supporting_documents is the only field',
+      (tester) async {
+    final claim = await seedClaim(documents: [
+      {
+        'url': 'https://storage.test/admin-document',
+        'mimeType': 'application/pdf'
+      },
+    ]);
+    await _openForm(tester, service, ExpenseDetailScreen(expense: claim));
+    expect(find.text('Aucun justificatif reçu'), findsNothing);
+    expect(find.text('Justificatifs (1)'), findsOneWidget);
+    expect(find.text('PDF'), findsOneWidget);
+    expect(find.byIcon(Icons.broken_image), findsNothing);
+  });
+
+  test('deduplicates admin and app documents by URL and preserves PDF metadata',
+      () async {
+    const pdf = 'https://storage.test/admin';
+    final claim = await seedClaim(
+      urls: [pdf, 'https://storage.test/member.jpg'],
+      documents: [
+        {'url': pdf, 'name': 'remboursement.pdf'},
+        {'url': ''},
+      ],
+    );
+    expect(claim.urlsJustificatifs, [pdf, 'https://storage.test/member.jpg']);
+    expect(claim.pdfJustificatifs, {pdf});
+  });
+
+  testWidgets('approval during linking shows a terminal permission warning',
+      (tester) async {
+    final claim = await seedClaim();
+    final gate = db.updateGate = Completer<void>();
+    await _openForm(tester, service, ExpenseDetailScreen(expense: claim));
+    await selectDetailReceipt(tester, settle: false);
+    expect(storage.attempts, [_jpegAsset]);
+
+    await db.claims.doc(claim.id).update({'status': 'approved'});
+    gate.complete();
+    await _finishTransition(tester);
+
+    expect(find.textContaining('La demande a peut-être déjà été validée'),
+        findsOneWidget);
+    expect(find.text("Réessayer l'envoi"), findsNothing);
+    expect(find.text('Ajouter un justificatif'), findsNothing);
+    expect(find.textContaining('bonne connexion'), findsNothing);
+    expect(find.textContaining('Justificatifs ajoutés'), findsNothing);
+    expect(db.linkDenials, 1);
+    expect((await readClaim())['supporting_document_urls'], isEmpty);
   });
 
   for (final editing in [false, true]) {

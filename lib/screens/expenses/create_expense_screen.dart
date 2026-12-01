@@ -3,9 +3,6 @@ import 'package:flutter/foundation.dart' show kIsWeb;
 import 'package:flutter/material.dart';
 import 'package:provider/provider.dart';
 import 'package:image_picker/image_picker.dart';
-import 'package:cunning_document_scanner/cunning_document_scanner.dart';
-import 'package:flutter_image_compress/flutter_image_compress.dart';
-import 'package:path_provider/path_provider.dart';
 import '../../config/firebase_config.dart';
 import '../../config/app_colors.dart';
 import '../../models/activity_item.dart';
@@ -16,13 +13,14 @@ import '../../providers/auth_provider.dart';
 import '../../providers/expense_provider.dart';
 import '../../providers/member_provider.dart';
 import '../../services/boutique/member_missions_service.dart';
-import '../../services/camera_permission_service.dart';
 import '../../services/expense_service.dart';
 import '../../utils/amount_parser.dart';
 import '../../utils/currency_formatter.dart';
 import '../../utils/date_formatter.dart';
 import '../../widgets/ocean/ocean_gradient_background.dart';
 import 'expense_activity_picker.dart';
+import 'expense_receipt_picker.dart';
+import 'expense_receipt_warning.dart';
 
 /// Écran de création d'une demande de remboursement
 class CreateExpenseScreen extends StatefulWidget {
@@ -44,7 +42,6 @@ class _CreateExpenseScreenState extends State<CreateExpenseScreen> {
   final _formKey = GlobalKey<FormState>();
   final _montantController = TextEditingController();
   final _descriptionController = TextEditingController();
-  final _imagePicker = ImagePicker();
 
   DateTime _selectedDate = DateTime.now();
   ExpenseReimbursementType? _reimbursementType;
@@ -55,6 +52,7 @@ class _CreateExpenseScreenState extends State<CreateExpenseScreen> {
   ExpenseDocumentsPending? _pendingDocuments;
   bool _creationUnconfirmed = false;
   bool _isSubmitting = false;
+  bool _isPicking = false;
   bool _leaveDialogOpen = false;
   bool _linkBoutique = false;
   String? _boutiqueBatchId;
@@ -232,165 +230,20 @@ class _CreateExpenseScreenState extends State<CreateExpenseScreen> {
     super.dispose();
   }
 
-  Future<void> _pickImageFromCamera() async {
+  Future<void> _pickReceipts(ExpenseReceiptSource source) async {
+    if (!_sameAccount || _inputsLocked || _isPicking) return;
+    setState(() => _isPicking = true);
     try {
-      // Vérifier/demander la permission caméra avant la capture
-      final hasPermission =
-          await CameraPermissionService.handlePermissionWithDialog(context);
-      if (!hasPermission || !_sameAccount || _inputsLocked) return;
-
-      final XFile? photo = await _imagePicker.pickImage(
-        source: ImageSource.camera,
-        maxWidth: 1920,
-        maxHeight: 1080,
-        imageQuality: 85,
+      final photos = await pickExpenseReceipts(
+        context,
+        source,
+        canContinue: () => _sameAccount && !_inputsLocked,
       );
-
-      if (_sameAccount && !_inputsLocked && photo != null) {
-        setState(() {
-          _selectedPhotos.add(photo);
-        });
-      }
-    } catch (e) {
-      if (mounted) {
-        ScaffoldMessenger.of(context).showSnackBar(
-          SnackBar(
-            content: Text('Erreur lors de la prise de photo: $e'),
-            backgroundColor: Colors.red,
-          ),
-        );
-      }
-    }
-  }
-
-  Future<void> _pickImageFromGallery() async {
-    try {
-      final List<XFile> photos = await _imagePicker.pickMultiImage(
-        maxWidth: 1920,
-        maxHeight: 1080,
-        imageQuality: 85,
-      );
-
       if (_sameAccount && !_inputsLocked && photos.isNotEmpty) {
-        setState(() {
-          _selectedPhotos.addAll(photos);
-        });
+        setState(() => _selectedPhotos.addAll(photos));
       }
-    } catch (e) {
-      if (mounted) {
-        ScaffoldMessenger.of(context).showSnackBar(
-          SnackBar(
-            content: Text('Erreur lors de la sélection: $e'),
-            backgroundColor: Colors.red,
-          ),
-        );
-      }
-    }
-  }
-
-  void _removePhoto(int index) {
-    setState(() {
-      _selectedPhotos.removeAt(index);
-    });
-  }
-
-  /// Compresse une image pour réduire sa taille
-  Future<File?> _compressImage(File file) async {
-    try {
-      final dir = await getTemporaryDirectory();
-      final targetPath =
-          '${dir.path}/compressed_${DateTime.now().millisecondsSinceEpoch}.jpg';
-
-      final result = await FlutterImageCompress.compressAndGetFile(
-        file.absolute.path,
-        targetPath,
-        quality: 70,
-        minWidth: 1200,
-        minHeight: 1600,
-      );
-
-      if (result != null) {
-        return File(result.path);
-      }
-      return file; // Retourne l'original si la compression échoue
-    } catch (e) {
-      debugPrint('Erreur compression: $e');
-      return file; // Retourne l'original en cas d'erreur
-    }
-  }
-
-  Future<void> _scanDocument() async {
-    try {
-      // Vérifier/demander la permission caméra avant le scanner natif.
-      // VisionKit (iOS) et ML Kit (Android) exigent tous les deux la permission
-      // CAMERA — sans ça, le scanner s'ouvre puis échoue silencieusement sur
-      // certains OEMs (Samsung OneUI / Android 16).
-      final hasPermission =
-          await CameraPermissionService.handlePermissionWithDialog(context);
-      if (!hasPermission || !_sameAccount || _inputsLocked) return;
-
-      // cunning_document_scanner uses native iOS VisionKit / Android ML Kit
-      // Returns List<String> with file paths on both platforms
-      debugPrint('🔍 Scanner: Starting document scan...');
-
-      final List<String>? scannedPaths =
-          await CunningDocumentScanner.getPictures(
-        isGalleryImportAllowed: true,
-      );
-
-      debugPrint('🔍 Scanner: Result: $scannedPaths');
-
-      if (scannedPaths != null && scannedPaths.isNotEmpty) {
-        debugPrint('🔍 Scanner: Found ${scannedPaths.length} scanned pages');
-
-        // Compress each scanned image
-        final List<XFile> compressedFiles = [];
-        for (final path in scannedPaths) {
-          debugPrint('🔍 Scanner: Processing path: $path');
-          final originalFile = File(path);
-
-          if (await originalFile.exists()) {
-            final compressedFile = await _compressImage(originalFile);
-            if (compressedFile != null) {
-              compressedFiles.add(XFile(compressedFile.path));
-              debugPrint(
-                '🔍 Scanner: Added compressed file: ${compressedFile.path}',
-              );
-            }
-          } else {
-            debugPrint('🔍 Scanner: File does not exist at path: $path');
-          }
-        }
-
-        if (!_sameAccount || _inputsLocked) return;
-        debugPrint('🔍 Scanner: Total files to add: ${compressedFiles.length}');
-        setState(() {
-          _selectedPhotos.addAll(compressedFiles);
-        });
-        debugPrint('🔍 Scanner: Total photos now: ${_selectedPhotos.length}');
-      } else {
-        debugPrint(
-          '🔍 Scanner: No documents scanned (user cancelled or empty result)',
-        );
-      }
-    } catch (e, stackTrace) {
-      debugPrint('🔍 Scanner: Error: $e');
-      debugPrint('🔍 Scanner: Stack trace: $stackTrace');
-      if (mounted) {
-        // Check if user cancelled
-        final errorMsg = e.toString().toLowerCase();
-        if (errorMsg.contains('cancel') || errorMsg.contains('user')) {
-          // User cancelled - no error message needed
-          return;
-        }
-
-        ScaffoldMessenger.of(context).showSnackBar(
-          SnackBar(
-            content: Text('Erreur lors du scan: $e'),
-            backgroundColor: Colors.red,
-          ),
-        );
-      }
+    } finally {
+      if (mounted) setState(() => _isPicking = false);
     }
   }
 
@@ -426,7 +279,12 @@ class _CreateExpenseScreenState extends State<CreateExpenseScreen> {
   }
 
   Future<void> _handleSubmit() async {
-    if (!_sameAccount || _isSubmitting) return;
+    if (!_sameAccount ||
+        _isSubmitting ||
+        _isPicking ||
+        _pendingDocuments?.linkDenied == true) {
+      return;
+    }
 
     final pending = _pendingDocuments;
     if (pending == null) {
@@ -510,78 +368,19 @@ class _CreateExpenseScreenState extends State<CreateExpenseScreen> {
     }
   }
 
-  String? get _submissionMessage {
-    final pending = _pendingDocuments;
-    if (pending == null) {
-      return _creationUnconfirmed
-          ? const ExpenseClaimNetworkException().toString()
-          : null;
-    }
-    final failed = pending.failedFiles.length;
-    final unlinked = pending.unlinkedDocumentCount;
-    return [
-      'Votre demande a été créée.',
-      if (failed == 1) '1 justificatif n’a pas été envoyé.',
-      if (failed > 1) '$failed justificatifs n’ont pas été envoyés.',
-      if (unlinked == 1) '1 justificatif envoyé reste à joindre à la demande.',
-      if (unlinked > 1)
-        '$unlinked justificatifs envoyés restent à joindre à la demande.',
-      if (kIsWeb) 'L’envoi de justificatifs est indisponible sur le Web.',
-    ].join(' ');
-  }
-
   Future<void> _confirmLeave() async {
     if (_leaveDialogOpen) return;
     _leaveDialogOpen = true;
-    final leave = await showDialog<bool>(
-      context: context,
-      builder: (context) => AlertDialog(
-        title: const Text('Quitter la demande ?'),
-        content: const Text(
-          'Il reste des justificatifs à envoyer ou à joindre. '
-          'Si vous quittez le formulaire, vous ne pourrez plus reprendre cet envoi.',
-        ),
-        actions: [
-          TextButton(
-            onPressed: () => Navigator.pop(context, false),
-            child: const Text('Rester'),
-          ),
-          TextButton(
-            onPressed: () => Navigator.pop(context, true),
-            child: const Text('Quitter'),
-          ),
-        ],
-      ),
+    final leave = await confirmLeaveWithReceipts(
+      context,
+      _pendingDocuments != null
+          ? 'Il reste des justificatifs à envoyer ou à joindre. Vous pourrez '
+              'les ajouter plus tard depuis le détail de la demande si elle est encore modifiable.'
+          : 'La création de la demande n’est pas encore confirmée. Si elle est '
+              'confirmée, vous pourrez ajouter les justificatifs depuis son détail.',
     );
     _leaveDialogOpen = false;
     if (mounted && leave == true) Navigator.pop(context);
-  }
-
-  Widget _buildRoundButton({
-    required IconData icon,
-    required String label,
-    required VoidCallback? onPressed,
-  }) {
-    return Column(
-      mainAxisSize: MainAxisSize.min,
-      children: [
-        FloatingActionButton(
-          heroTag: label,
-          onPressed: onPressed,
-          backgroundColor: AppColors.middenblauw,
-          child: Icon(icon, color: Colors.white),
-        ),
-        const SizedBox(height: 8),
-        Text(
-          label,
-          style: const TextStyle(
-            fontSize: 12,
-            color: Colors.white,
-            fontWeight: FontWeight.w500,
-          ),
-        ),
-      ],
-    );
   }
 
   @override
@@ -608,7 +407,7 @@ class _CreateExpenseScreenState extends State<CreateExpenseScreen> {
   }
 
   Widget _buildForm() {
-    final submissionMessage = _submissionMessage;
+    final pending = _pendingDocuments;
     return OceanGradientBackground(
       creatures: CreatureSet.bubbles,
       opacity: 0.5,
@@ -934,35 +733,10 @@ class _CreateExpenseScreenState extends State<CreateExpenseScreen> {
                             ),
                             const SizedBox(height: 16),
 
-                            // Three round buttons: Scan, Photo, Gallery
-                            Row(
-                              mainAxisAlignment: MainAxisAlignment.spaceEvenly,
-                              children: [
-                                // Scan button (not available on web)
-                                if (!kIsWeb)
-                                  _buildRoundButton(
-                                    icon: Icons.document_scanner,
-                                    label: 'Scanner',
-                                    onPressed:
-                                        _inputsLocked ? null : _scanDocument,
-                                  ),
-                                // Photo button
-                                _buildRoundButton(
-                                  icon: Icons.camera_alt,
-                                  label: 'Photo',
-                                  onPressed: _inputsLocked
-                                      ? null
-                                      : _pickImageFromCamera,
-                                ),
-                                // Gallery button
-                                _buildRoundButton(
-                                  icon: Icons.photo_library,
-                                  label: 'Galerie',
-                                  onPressed: _inputsLocked
-                                      ? null
-                                      : _pickImageFromGallery,
-                                ),
-                              ],
+                            ExpenseReceiptPickerButtons(
+                              onPick: _inputsLocked || _isPicking
+                                  ? null
+                                  : _pickReceipts,
                             ),
 
                             const SizedBox(height: 16),
@@ -1005,7 +779,9 @@ class _CreateExpenseScreenState extends State<CreateExpenseScreen> {
                                         child: InkWell(
                                           onTap: _inputsLocked
                                               ? null
-                                              : () => _removePhoto(index),
+                                              : () => setState(() =>
+                                                  _selectedPhotos
+                                                      .removeAt(index)),
                                           child: Container(
                                             padding: const EdgeInsets.all(4),
                                             decoration: const BoxDecoration(
@@ -1038,22 +814,27 @@ class _CreateExpenseScreenState extends State<CreateExpenseScreen> {
                               const SizedBox(height: 24),
                             ],
 
-                            if (submissionMessage != null) ...[
-                              Semantics(
-                                liveRegion: true,
-                                child: Text(
-                                  submissionMessage,
-                                  style: const TextStyle(color: Colors.white),
-                                ),
+                            if (_creationUnconfirmed || pending != null) ...[
+                              ExpenseReceiptWarning(
+                                title: pending == null
+                                    ? 'Demande non confirmée'
+                                    : 'Justificatifs non envoyés',
+                                body: pending == null
+                                    ? const ExpenseClaimNetworkException()
+                                        .toString()
+                                    : expenseReceiptWarningBody(pending,
+                                        newlyCreated: true),
                               ),
                               const SizedBox(height: 12),
                             ],
 
-                            if (!kIsWeb || _pendingDocuments == null)
+                            if ((pending == null || !kIsWeb) &&
+                                pending?.linkDenied != true)
                               Center(
                                 child: FloatingActionButton.extended(
-                                  onPressed:
-                                      _isSubmitting ? null : _handleSubmit,
+                                  onPressed: _isSubmitting || _isPicking
+                                      ? null
+                                      : _handleSubmit,
                                   backgroundColor: AppColors.middenblauw,
                                   icon: _isSubmitting
                                       ? const SizedBox(

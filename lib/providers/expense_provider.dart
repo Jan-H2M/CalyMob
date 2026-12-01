@@ -134,6 +134,21 @@ class ExpenseProvider with ChangeNotifier {
         ),
       );
 
+  Stream<ExpenseClaim?> watchExpense(String clubId, String claimId) =>
+      _expenseService.watchExpense(clubId, claimId);
+
+  Future<String> addExpenseDocuments({
+    required ExpenseClaim expense,
+    required List<XFile> photoFiles,
+    required bool Function() isCurrentAccount,
+  }) => _sendExpense(
+    () => _expenseService.addExpenseDocuments(
+      expense: expense,
+      photoFiles: photoFiles,
+      isCurrentAccount: isCurrentAccount,
+    ),
+  );
+
   Future<String> retryExpenseDocuments(
     ExpenseDocumentsPending pending, {
     required bool Function() isCurrentAccount,

@@ -6,16 +6,24 @@ import 'package:firebase_storage/firebase_storage.dart';
 import 'package:flutter/foundation.dart';
 import 'package:image_picker/image_picker.dart' show XFile;
 import '../models/expense_claim.dart';
+import 'expense_receipt_image.dart';
 
 /// One client-generated document ID and creation write per form.
 class ExpenseClaimSubmission {
-  ExpenseClaimSubmission._(this._reference, this._clubId, this._userId);
+  ExpenseClaimSubmission._(
+    this._reference,
+    this._clubId,
+    this._userId, {
+    String photoPrefix = 'photo_',
+  }) : _photoPrefix = photoPrefix;
 
   final DocumentReference<Map<String, dynamic>> _reference;
   final String _clubId;
   final String _userId;
   Future<void>? _createWrite;
   bool _confirmed = false;
+  final String _photoPrefix;
+  final _startedAdditionalUploads = <String>{};
 
   String get claimId => _reference.id;
 }
@@ -36,8 +44,11 @@ class ExpenseDocumentsPending implements Exception {
     Map<int, XFile> failedUploads,
     List<String> pendingDownloadPaths,
     List<String> uploadedUrls,
-    List<String> unlinkedUrls,
-  )   : _failedUploads = Map.unmodifiable(failedUploads),
+    List<String> unlinkedUrls, {
+    required this.totalDocuments,
+    this.hasNonNetworkFailure = false,
+    this.linkDenied = false,
+  })  : _failedUploads = Map.unmodifiable(failedUploads),
         _pendingDownloadPaths = List.unmodifiable(pendingDownloadPaths),
         uploadedUrls = List.unmodifiable(uploadedUrls),
         unlinkedUrls = List.unmodifiable(unlinkedUrls);
@@ -47,6 +58,12 @@ class ExpenseDocumentsPending implements Exception {
   final List<String> _pendingDownloadPaths;
   final List<String> uploadedUrls;
   final List<String> unlinkedUrls;
+  final int totalDocuments;
+  final bool hasNonNetworkFailure;
+  final bool linkDenied;
+  static const linkDeniedMessage =
+      'Impossible de joindre les justificatifs. La demande a peut-être déjà été validée '
+      'ou vous n’avez plus le droit de la modifier.';
 
   String get claimId => _submission.claimId;
   Iterable<XFile> get failedFiles => _failedUploads.values;
@@ -177,7 +194,7 @@ class ExpenseService {
     });
 
     return _sendDocuments(
-      ExpenseDocumentsPending._(submission, photoFiles.asMap(), [], [], []),
+      _newDocumentBatch(submission, photoFiles),
       isCurrentAccount,
     );
   }
@@ -241,11 +258,89 @@ class ExpenseService {
     await queuedWrite;
   }
 
+  Stream<ExpenseClaim?> watchExpense(String clubId, String claimId) =>
+      _firestore
+          .collection('clubs/$clubId/$_collection')
+          .doc(claimId)
+          .snapshots(includeMetadataChanges: true)
+          .where((doc) => !doc.metadata.hasPendingWrites)
+          .map((doc) => doc.exists ? ExpenseClaim.fromFirestore(doc) : null);
+
+  Future<String> addExpenseDocuments({
+    required ExpenseClaim expense,
+    required List<XFile> photoFiles,
+    required bool Function() isCurrentAccount,
+  }) {
+    _checkAccount(isCurrentAccount);
+    final claims =
+        _firestore.collection('clubs/${expense.clubId}/$_collection');
+    final submission = ExpenseClaimSubmission._(
+      claims.doc(expense.id),
+      expense.clubId,
+      expense.demandeurId,
+      photoPrefix: 'receipt_${claims.doc().id}_',
+    );
+    return _sendDocuments(
+        _newDocumentBatch(submission, photoFiles), isCurrentAccount);
+  }
+
+  Future<void> _confirmExistingBatch(
+    ExpenseDocumentsPending pending,
+    bool Function() isCurrentAccount,
+  ) async {
+    final submission = pending._submission;
+    try {
+      final doc = await submission._reference
+          .get(const GetOptions(source: Source.server))
+          .timeout(_firestoreTimeout);
+      _checkAccount(isCurrentAccount);
+      final data = doc.data();
+      if (data?['requester_id'] != submission._userId ||
+          !const ['draft', 'submitted'].contains(data?['status'])) {
+        throw _denyDocumentLink(pending);
+      }
+      submission._confirmed = true;
+    } catch (error) {
+      if (error is FirebaseException && error.code == 'permission-denied') {
+        throw _denyDocumentLink(pending);
+      }
+      if (_isTransient(error)) throw pending;
+      rethrow;
+    }
+  }
+
+  ExpenseDocumentsPending _newDocumentBatch(
+    ExpenseClaimSubmission submission,
+    List<XFile> files,
+  ) =>
+      ExpenseDocumentsPending._(
+        submission,
+        files.asMap(),
+        [],
+        [],
+        [],
+        totalDocuments: files.length,
+      );
+
+  ExpenseDocumentsPending _denyDocumentLink(ExpenseDocumentsPending pending) =>
+      ExpenseDocumentsPending._(
+        pending._submission,
+        pending._failedUploads,
+        pending._pendingDownloadPaths,
+        pending.uploadedUrls,
+        pending.unlinkedUrls,
+        totalDocuments: pending.totalDocuments,
+        hasNonNetworkFailure: pending.hasNonNetworkFailure,
+        linkDenied: true,
+      );
+
   Future<String> retryExpenseDocuments(
     ExpenseDocumentsPending pending, {
     required bool Function() isCurrentAccount,
-  }) =>
-      _sendDocuments(pending, isCurrentAccount);
+  }) async {
+    if (pending.linkDenied) throw pending;
+    return _sendDocuments(pending, isCurrentAccount);
+  }
 
   Future<String> _sendDocuments(
     ExpenseDocumentsPending pending,
@@ -253,11 +348,16 @@ class ExpenseService {
   ) async {
     _checkAccount(isCurrentAccount);
     final submission = pending._submission;
+    if (!submission._confirmed) {
+      await _confirmExistingBatch(pending, isCurrentAccount);
+    }
     final failedUploads = <int, XFile>{};
     final pathsToResolve = [...pending._pendingDownloadPaths];
     final pendingDownloadPaths = <String>[];
     final uploadedUrls = [...pending.uploadedUrls];
     final unlinkedUrls = [...pending.unlinkedUrls];
+    var hasNonNetworkFailure = false;
+    var linkDenied = false;
 
     if (kIsWeb) {
       failedUploads.addAll(pending._failedUploads);
@@ -266,20 +366,21 @@ class ExpenseService {
       for (final entry in pending._failedUploads.entries) {
         _checkAccount(isCurrentAccount);
         final path =
-            'clubs/$clubId/demandes/${submission.claimId}/photo_${entry.key + 1}.jpg';
+            'clubs/$clubId/demandes/${submission.claimId}/${submission._photoPrefix}${entry.key + 1}.jpg';
         try {
-          final ref = (_storage ?? FirebaseStorage.instance).ref(path);
+          if (!await ExpenseReceiptImage.isUploadableJpeg(entry.value)) {
+            throw const ExpenseReceiptImageException();
+          }
+          _checkAccount(isCurrentAccount);
           await _retryStorage(
-            () => _waitForUpload(ref.putFile(
-              File(entry.value.path),
-              SettableMetadata(contentType: 'image/jpeg'),
-            )),
+            () => _uploadReceipt(submission, path, entry.value, isCurrentAccount),
             isCurrentAccount,
           );
           pathsToResolve.add(path);
         } catch (error) {
           debugPrint('Erreur envoi justificatif : $error');
           failedUploads[entry.key] = entry.value;
+          hasNonNetworkFailure |= !_isTransient(error);
         }
       }
     }
@@ -297,6 +398,7 @@ class ExpenseService {
       } catch (error) {
         debugPrint('Erreur récupération du lien du justificatif : $error');
         pendingDownloadPaths.add(path);
+        hasNonNetworkFailure |= !_isTransient(error);
       }
     }
 
@@ -310,6 +412,8 @@ class ExpenseService {
         unlinkedUrls.clear();
       } catch (error) {
         debugPrint('Erreur enregistrement des justificatifs : $error');
+        linkDenied =
+            error is FirebaseException && error.code == 'permission-denied';
       }
     }
 
@@ -322,9 +426,36 @@ class ExpenseService {
         pendingDownloadPaths,
         uploadedUrls,
         unlinkedUrls,
+        totalDocuments: pending.totalDocuments,
+        hasNonNetworkFailure: hasNonNetworkFailure,
+        linkDenied: linkDenied,
       );
     }
     return submission.claimId;
+  }
+
+  Future<void> _uploadReceipt(
+    ExpenseClaimSubmission submission,
+    String path,
+    XFile file,
+    bool Function() isCurrentAccount,
+  ) async {
+    final ref = (_storage ?? FirebaseStorage.instance).ref(path);
+    if (submission._photoPrefix != 'photo_' &&
+        !submission._startedAdditionalUploads.add(path)) {
+      // A prior attempt may have committed even if the client lost its reply.
+      try {
+        await ref.getMetadata().timeout(_downloadUrlTimeout);
+        return;
+      } on FirebaseException catch (error) {
+        if (error.code != 'object-not-found') rethrow;
+      }
+    }
+    _checkAccount(isCurrentAccount);
+    await _waitForUpload(ref.putFile(
+      File(file.path),
+      SettableMetadata(contentType: 'image/jpeg'),
+    ));
   }
 
   Future<T> _retryStorage<T>(

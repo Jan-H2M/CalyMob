@@ -1,23 +1,190 @@
+import 'dart:async';
+
+import 'package:flutter/foundation.dart' show kIsWeb;
 import 'package:flutter/material.dart';
 import 'package:provider/provider.dart';
+import 'package:image_picker/image_picker.dart' show XFile;
 import '../../widgets/ocean/ocean_gradient_background.dart';
 import '../../config/app_colors.dart';
 import '../../models/expense_claim.dart';
 import '../../models/expense_reimbursement_type.dart';
 import '../../providers/expense_provider.dart';
 import '../../providers/auth_provider.dart';
+import '../../services/expense_service.dart';
 import '../../utils/currency_formatter.dart';
 import '../../utils/date_formatter.dart';
 import '../../widgets/expense_photo_gallery.dart';
 import 'edit_expense_screen.dart';
+import 'expense_receipt_picker.dart';
+import 'expense_receipt_warning.dart';
 
-class ExpenseDetailScreen extends StatelessWidget {
+class ExpenseDetailScreen extends StatefulWidget {
   final ExpenseClaim expense;
 
   const ExpenseDetailScreen({super.key, required this.expense});
 
   @override
+  State<ExpenseDetailScreen> createState() => _ExpenseDetailScreenState();
+}
+
+class _ExpenseDetailScreenState extends State<ExpenseDetailScreen> {
+  StreamSubscription<ExpenseClaim?>? _subscription;
+  ExpenseClaim? _liveExpense;
+  ExpenseDocumentsPending? _pendingDocuments;
+  String? _originatingUid;
+  bool _identityBound = false;
+  bool _accountChanged = false;
+  bool _isPicking = false;
+  bool _isSending = false;
+  bool _leaveDialogOpen = false;
+
+  ExpenseClaim get expense => _liveExpense ?? widget.expense;
+
+  bool get _sameAccount =>
+      mounted &&
+      !_accountChanged &&
+      _originatingUid != null &&
+      context.read<AuthProvider>().currentUser?.uid == _originatingUid;
+
+  bool get _canAdd =>
+      !kIsWeb &&
+      _sameAccount &&
+      _originatingUid == expense.demandeurId &&
+      expense.acceptsJustificatifs;
+
+  @override
+  void didChangeDependencies() {
+    super.didChangeDependencies();
+    final uid = context.watch<AuthProvider>().currentUser?.uid;
+    if (!_identityBound) {
+      _identityBound = true;
+      _originatingUid = uid;
+      if (uid == null) return;
+      _subscription = context
+          .read<ExpenseProvider>()
+          .watchExpense(expense.clubId, expense.id)
+          .listen((updated) {
+        if (_sameAccount && updated != null) {
+          setState(() => _liveExpense = updated);
+        }
+      }, onError: (Object error) {
+        debugPrint('Erreur actualisation de la demande : $error');
+      });
+    } else if (uid != _originatingUid) {
+      _accountChanged = true;
+      unawaited(_subscription?.cancel());
+      _subscription = null;
+      _liveExpense = null;
+      _pendingDocuments = null;
+    }
+  }
+
+  @override
+  void dispose() {
+    unawaited(_subscription?.cancel());
+    super.dispose();
+  }
+
+  Future<void> _chooseReceipts() async {
+    if (!_canAdd || _isPicking || _isSending || _pendingDocuments != null) {
+      return;
+    }
+    setState(() => _isPicking = true);
+    try {
+      final source = await showModalBottomSheet<ExpenseReceiptSource>(
+        context: context,
+        backgroundColor: AppColors.donkerblauw,
+        builder: (context) => SafeArea(
+          child: Padding(
+            padding: const EdgeInsets.all(20),
+            child: ExpenseReceiptPickerButtons(
+              onPick: (source) => Navigator.pop(context, source),
+            ),
+          ),
+        ),
+      );
+      if (!mounted || !_canAdd || source == null) return;
+      final files = await pickExpenseReceipts(
+        context,
+        source,
+        canContinue: () => _canAdd && !_isSending,
+      );
+      if (_canAdd && files.isNotEmpty) await _sendReceipts(files: files);
+    } finally {
+      if (mounted) setState(() => _isPicking = false);
+    }
+  }
+
+  Future<void> _sendReceipts({List<XFile> files = const []}) async {
+    final pending = _pendingDocuments;
+    if (!_canAdd || _isSending || pending?.linkDenied == true) return;
+    setState(() => _isSending = true);
+    try {
+      final provider = context.read<ExpenseProvider>();
+      if (pending == null) {
+        await provider.addExpenseDocuments(
+          expense: expense,
+          photoFiles: files,
+          isCurrentAccount: () => _sameAccount,
+        );
+      } else {
+        await provider.retryExpenseDocuments(
+          pending,
+          isCurrentAccount: () => _sameAccount,
+        );
+      }
+      if (!mounted || !_sameAccount) return;
+      setState(() => _pendingDocuments = null);
+      ScaffoldMessenger.of(context).showSnackBar(const SnackBar(
+        content: Text('Justificatifs ajoutés à la demande.'),
+        backgroundColor: Colors.green,
+      ));
+    } on ExpenseDocumentsPending catch (error) {
+      if (_sameAccount) setState(() => _pendingDocuments = error);
+    } catch (error) {
+      debugPrint('Erreur envoi de justificatifs : $error');
+      if (!mounted || !_sameAccount) return;
+      ScaffoldMessenger.of(context).showSnackBar(const SnackBar(
+        content: Text('Impossible d’ajouter les justificatifs à la demande.'),
+      ));
+    } finally {
+      if (mounted) setState(() => _isSending = false);
+    }
+  }
+
+  Future<void> _confirmLeave() async {
+    if (_leaveDialogOpen) return;
+    _leaveDialogOpen = true;
+    final leave = await confirmLeaveWithReceipts(
+      context,
+      'Il reste des justificatifs à envoyer ou à joindre. Vous pourrez les '
+      'ajouter plus tard depuis le détail de la demande si elle est encore modifiable.',
+    );
+    _leaveDialogOpen = false;
+    if (mounted && leave == true) Navigator.pop(context);
+  }
+
+  @override
   Widget build(BuildContext context) {
+    if (!_sameAccount) {
+      return Scaffold(
+        appBar: AppBar(title: const Text('Détail de la demande')),
+        body: const Center(
+            child: Text('Le compte a changé. Rouvrez la demande.')),
+      );
+    }
+    return PopScope(
+      canPop: !_isSending && _pendingDocuments == null,
+      onPopInvokedWithResult: (didPop, _) {
+        if (!didPop && !_isSending && _pendingDocuments != null) {
+          _confirmLeave();
+        }
+      },
+      child: _buildDetail(context),
+    );
+  }
+
+  Widget _buildDetail(BuildContext context) {
     final theme = Theme.of(context);
     final expenseProvider = Provider.of<ExpenseProvider>(
       context,
@@ -38,7 +205,11 @@ class ExpenseDetailScreen extends StatelessWidget {
         iconTheme: const IconThemeData(color: Colors.white),
         actions: [
           // Modifier/Supprimer alleen als status = 'soumis'
-          if (expense.statut == 'soumis') ...[
+          if (expense.statut == 'soumis' &&
+              currentUserId == expense.demandeurId &&
+              !_isPicking &&
+              !_isSending &&
+              _pendingDocuments == null) ...[
             IconButton(
               icon: const Icon(Icons.edit),
               tooltip: 'Modifier',
@@ -245,37 +416,8 @@ class ExpenseDetailScreen extends StatelessWidget {
                   const SizedBox(height: 16),
                 ],
 
-                // Photos Gallery
-                if (expense.urlsJustificatifs.isNotEmpty) ...[
-                  Card(
-                    elevation: 2,
-                    child: Padding(
-                      padding: const EdgeInsets.all(16),
-                      child: Column(
-                        crossAxisAlignment: CrossAxisAlignment.start,
-                        children: [
-                          Row(
-                            children: [
-                              const Icon(Icons.photo_library, size: 20),
-                              const SizedBox(width: 8),
-                              Text(
-                                'Justificatifs (${expense.urlsJustificatifs.length})',
-                                style: theme.textTheme.titleMedium?.copyWith(
-                                  fontWeight: FontWeight.bold,
-                                ),
-                              ),
-                            ],
-                          ),
-                          const SizedBox(height: 16),
-                          ExpensePhotoGallery(
-                            photoUrls: expense.urlsJustificatifs,
-                          ),
-                        ],
-                      ),
-                    ),
-                  ),
-                  const SizedBox(height: 16),
-                ],
+                _buildReceipts(theme),
+                const SizedBox(height: 16),
 
                 // Boutons Approuver/Refuser (pour validateurs)
                 // RÈGLE: On ne peut PAS approuver ses propres demandes
@@ -343,6 +485,59 @@ class ExpenseDetailScreen extends StatelessWidget {
               ],
             ),
           ),
+        ),
+      ),
+    );
+  }
+
+  Widget _buildReceipts(ThemeData theme) {
+    final pending = _pendingDocuments;
+    final count = expense.urlsJustificatifs.length;
+    return Card(
+      elevation: 2,
+      child: Padding(
+        padding: const EdgeInsets.all(16),
+        child: Column(
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            Text(
+              count == 0 ? 'Justificatifs' : 'Justificatifs ($count)',
+              style: theme.textTheme.titleMedium
+                  ?.copyWith(fontWeight: FontWeight.bold),
+            ),
+            const SizedBox(height: 12),
+            if (count == 0)
+              const Text('Aucun justificatif reçu')
+            else
+              ExpensePhotoGallery(
+                photoUrls: expense.urlsJustificatifs,
+                pdfUrls: expense.pdfJustificatifs,
+              ),
+            if (pending != null) ...[
+              const SizedBox(height: 12),
+              ExpenseReceiptWarning(
+                title: 'Justificatifs non envoyés',
+                body: !_canAdd && !pending.linkDenied
+                    ? ExpenseDocumentsPending.linkDeniedMessage
+                    : expenseReceiptWarningBody(pending, newlyCreated: false),
+              ),
+            ],
+            if (_isPicking || _isSending)
+              Padding(
+                padding: const EdgeInsets.only(top: 12),
+                child: Text(_isSending ? 'Envoi…' : 'Préparation…'),
+              )
+            else if (_canAdd && pending?.linkDenied != true) ...[
+              const SizedBox(height: 12),
+              OutlinedButton.icon(
+                onPressed: pending == null ? _chooseReceipts : _sendReceipts,
+                icon: Icon(pending == null ? Icons.add : Icons.refresh),
+                label: Text(pending == null
+                    ? 'Ajouter un justificatif'
+                    : "Réessayer l'envoi"),
+              ),
+            ],
+          ],
         ),
       ),
     );
@@ -708,7 +903,7 @@ class ExpenseDetailScreen extends StatelessWidget {
             Container(
               padding: const EdgeInsets.all(8),
               decoration: BoxDecoration(
-                color: color.withOpacity(0.1),
+                color: color.withValues(alpha: 0.1),
                 shape: BoxShape.circle,
                 border: Border.all(color: color, width: 2),
               ),
