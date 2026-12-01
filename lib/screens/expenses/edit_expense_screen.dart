@@ -1,6 +1,5 @@
 import 'package:flutter/material.dart';
 import 'package:provider/provider.dart';
-import '../../config/app_assets.dart';
 import '../../config/app_colors.dart';
 import '../../models/expense_claim.dart';
 import '../../providers/expense_provider.dart';
@@ -54,7 +53,7 @@ class _EditExpenseScreenState extends State<EditExpenseScreen> {
       builder: (context, child) {
         return Theme(
           data: Theme.of(context).copyWith(
-            colorScheme: ColorScheme.light(
+            colorScheme: const ColorScheme.light(
               primary: AppColors.middenblauw,
               onPrimary: Colors.white,
               surface: Colors.white,
@@ -88,7 +87,7 @@ class _EditExpenseScreenState extends State<EditExpenseScreen> {
       final description = _descriptionController.text.trim();
 
       await expenseProvider.updateExpense(
-        clubId: widget.expense.clubId ?? 'calypso',
+        clubId: widget.expense.clubId,
         expenseId: widget.expense.id,
         userId: widget.expense.demandeurId,
         montant: montant,
@@ -151,9 +150,9 @@ class _EditExpenseScreenState extends State<EditExpenseScreen> {
                     child: Container(
                       padding: const EdgeInsets.all(16),
                       decoration: BoxDecoration(
-                        color: AppColors.lichtblauw.withOpacity(0.3),
+                        color: AppColors.lichtblauw.withValues(alpha: 0.3),
                         borderRadius: BorderRadius.circular(16),
-                        border: Border.all(color: AppColors.lichtblauw.withOpacity(0.5)),
+                        border: Border.all(color: AppColors.lichtblauw.withValues(alpha: 0.5)),
                       ),
                       child: Form(
                         key: _formKey,
@@ -163,10 +162,12 @@ class _EditExpenseScreenState extends State<EditExpenseScreen> {
                             // Montant
                             TextFormField(
                               controller: _montantController,
+                              autovalidateMode:
+                                  AutovalidateMode.onUserInteraction,
                               keyboardType: const TextInputType.numberWithOptions(decimal: true),
                               decoration: InputDecoration(
                                 hintText: 'Montant (€)',
-                                prefixIcon: Icon(Icons.euro, color: AppColors.middenblauw),
+                                prefixIcon: const Icon(Icons.euro, color: AppColors.middenblauw),
                                 border: OutlineInputBorder(borderRadius: BorderRadius.circular(12)),
                                 filled: true,
                                 fillColor: Colors.white,
@@ -188,13 +189,15 @@ class _EditExpenseScreenState extends State<EditExpenseScreen> {
                             // Description
                             TextFormField(
                               controller: _descriptionController,
+                              autovalidateMode:
+                                  AutovalidateMode.onUserInteraction,
                               textCapitalization: TextCapitalization.sentences,
                               maxLines: 2,
                               textInputAction: TextInputAction.done,
                               onFieldSubmitted: (_) => FocusScope.of(context).unfocus(),
                               decoration: InputDecoration(
                                 hintText: 'Description de la dépense',
-                                prefixIcon: Icon(Icons.description, color: AppColors.middenblauw),
+                                prefixIcon: const Icon(Icons.description, color: AppColors.middenblauw),
                                 border: OutlineInputBorder(borderRadius: BorderRadius.circular(12)),
                                 filled: true,
                                 fillColor: Colors.white,
@@ -225,7 +228,7 @@ class _EditExpenseScreenState extends State<EditExpenseScreen> {
                                 ),
                                 child: Row(
                                   children: [
-                                    Icon(Icons.calendar_today, color: AppColors.middenblauw),
+                                    const Icon(Icons.calendar_today, color: AppColors.middenblauw),
                                     const SizedBox(width: 12),
                                     Text(
                                       DateFormatter.formatMedium(_selectedDate),

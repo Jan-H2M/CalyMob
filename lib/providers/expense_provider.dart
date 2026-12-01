@@ -1,6 +1,6 @@
 import 'dart:async';
-import 'dart:io';
 import 'package:flutter/foundation.dart';
+import 'package:image_picker/image_picker.dart' show XFile;
 import '../models/expense_claim.dart';
 import '../services/expense_service.dart';
 
@@ -99,10 +99,13 @@ class ExpenseProvider with ChangeNotifier {
         );
   }
 
+  ExpenseClaimSubmission startExpenseSubmission(String clubId, String userId) =>
+      _expenseService.startExpenseSubmission(clubId, userId);
+
   /// Créer une nouvelle demande
   Future<String> createExpense({
-    required String clubId,
-    required String userId,
+    required ExpenseClaimSubmission submission,
+    required bool Function() isCurrentAccount,
     required String userName,
     required double montant,
     required String description,
@@ -112,39 +115,65 @@ class ExpenseProvider with ChangeNotifier {
     String? operationTitle,
     String? reimbursementType,
     String? boutiqueSupplierBatchId,
-    List<File>? photoFiles,
-  }) async {
-    try {
-      _isLoading = true;
-      notifyListeners();
-
-      final expenseId = await _expenseService.createExpenseClaim(
-        clubId: clubId,
-        userId: userId,
-        userName: userName,
-        montant: montant,
-        description: description,
-        dateDepense: dateDepense,
-        operationId: operationId,
-        piscineSessionId: piscineSessionId,
-        operationTitle: operationTitle,
-        reimbursementType: reimbursementType,
-        boutiqueSupplierBatchId: boutiqueSupplierBatchId,
-        photoFiles: photoFiles,
+    List<XFile> photoFiles = const [],
+  }) =>
+      _sendExpense(
+        () => _expenseService.createExpenseClaim(
+          submission: submission,
+          isCurrentAccount: isCurrentAccount,
+          userName: userName,
+          montant: montant,
+          description: description,
+          dateDepense: dateDepense,
+          operationId: operationId,
+          piscineSessionId: piscineSessionId,
+          operationTitle: operationTitle,
+          reimbursementType: reimbursementType,
+          boutiqueSupplierBatchId: boutiqueSupplierBatchId,
+          photoFiles: photoFiles,
+        ),
       );
 
-      _isLoading = false;
-      notifyListeners();
+  Stream<ExpenseClaim?> watchExpense(String clubId, String claimId) =>
+      _expenseService.watchExpense(clubId, claimId);
 
-      debugPrint('✅ Demande créée via provider: $expenseId');
-      return expenseId;
-    } catch (e) {
-      _isLoading = false;
-      _errorMessage = e.toString().replaceFirst('Exception: ', '');
-      notifyListeners();
+  Future<String> addExpenseDocuments({
+    required ExpenseClaim expense,
+    required List<XFile> photoFiles,
+    required bool Function() isCurrentAccount,
+  }) => _sendExpense(
+    () => _expenseService.addExpenseDocuments(
+      expense: expense,
+      photoFiles: photoFiles,
+      isCurrentAccount: isCurrentAccount,
+    ),
+  );
 
-      debugPrint('❌ Erreur createExpense: $e');
+  Future<String> retryExpenseDocuments(
+    ExpenseDocumentsPending pending, {
+    required bool Function() isCurrentAccount,
+  }) =>
+      _sendExpense(
+        () => _expenseService.retryExpenseDocuments(
+          pending,
+          isCurrentAccount: isCurrentAccount,
+        ),
+      );
+
+  Future<String> _sendExpense(Future<String> Function() send) async {
+    _isLoading = true;
+    _errorMessage = null;
+    notifyListeners();
+    try {
+      return await send();
+    } on ExpenseDocumentsPending {
       rethrow;
+    } catch (e) {
+      _errorMessage = e.toString().replaceFirst('Exception: ', '');
+      rethrow;
+    } finally {
+      _isLoading = false;
+      notifyListeners();
     }
   }
 
