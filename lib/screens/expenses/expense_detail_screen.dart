@@ -206,7 +206,6 @@ class _ExpenseDetailScreenState extends State<ExpenseDetailScreen> {
         actions: [
           // Modifier/Supprimer alleen als status = 'soumis'
           if (expense.statut == 'soumis' &&
-              currentUserId == expense.demandeurId &&
               !_isPicking &&
               !_isSending &&
               _pendingDocuments == null) ...[

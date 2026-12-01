@@ -64,7 +64,9 @@ class ExpenseReceiptImage {
           if (candidate == null ||
               !_hasJpegHeader(candidate) ||
               candidate.length >= maxBytes ||
-              candidate.length > original.length) {
+              // HEIC is often smaller than its JPEG: only a JPEG can fall back.
+              (_hasJpegHeader(original) &&
+                  candidate.length > original.length)) {
             continue;
           }
           final output = await _dimensions(candidate);
