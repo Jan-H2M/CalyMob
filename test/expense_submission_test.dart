@@ -34,8 +34,12 @@ class _Storage extends Fake implements FirebaseStorage {
   final attempts = <String>[];
   final paths = <String>[];
   final errors = <String, Object>{};
-  final stuck = <String>{};
+  final manualUploads = <String>{};
+  final uploads = <_Upload>[];
+  final urlCalls = <String>[];
+  Future<String> Function(String)? urlLookup;
   int cancellations = 0;
+  int unsubscribed = 0;
 
   @override
   Reference ref([String? path]) => _StorageRef(this, path!);
@@ -52,45 +56,77 @@ class _StorageRef extends Fake implements Reference {
 
   @override
   UploadTask putFile(File file, [SettableMetadata? metadata]) {
-    expect(metadata?.contentType, 'image/jpeg');
-    expect(path, startsWith('clubs/$_club/demandes/'));
+    expectSync(metadata?.contentType, 'image/jpeg');
+    expectSync(path, startsWith('clubs/$_club/demandes/'));
     storage.attempts.add(file.path);
     storage.paths.add(path);
     final claimId = path.split('/')[3];
-    return _Upload(storage, () async {
-      final claim = await storage.firestore.claims.doc(claimId).get();
-      expect(claim.data()?['requester_id'], _uid);
-      if (storage.errors[file.path] case final error?) throw error;
-      if (storage.stuck.contains(file.path)) {
-        return Completer<TaskSnapshot>().future;
+    final upload = _Upload(storage);
+    storage.uploads.add(upload);
+    unawaited(storage.firestore.claims.doc(claimId).get().then((claim) {
+      expectSync(claim.data()?['requester_id'], _uid);
+      if (storage.errors[file.path] case final error?) {
+        upload.fail(error);
+      } else if (!storage.manualUploads.contains(file.path)) {
+        upload.succeed();
       }
-      return _UploadSnapshot();
-    }());
+    }));
+    return upload;
   }
 
   @override
-  Future<String> getDownloadURL() async => _Storage.url(path);
+  Future<String> getDownloadURL() async {
+    storage.urlCalls.add(path);
+    final lookup = storage.urlLookup;
+    return lookup == null ? _Storage.url(path) : await lookup(path);
+  }
 }
 
-class _UploadSnapshot extends Fake implements TaskSnapshot {}
+class _UploadSnapshot extends Fake implements TaskSnapshot {
+  _UploadSnapshot(this.bytesTransferred);
+
+  @override
+  final int bytesTransferred;
+}
 
 class _Upload extends Fake implements UploadTask {
-  _Upload(this.storage, this.completion);
+  _Upload(this.storage) {
+    _events =
+        StreamController.broadcast(onCancel: () => storage.unsubscribed++);
+  }
 
   @override
   final _Storage storage;
-  final Future<TaskSnapshot> completion;
+  late final StreamController<TaskSnapshot> _events;
+  final _completion = Completer<TaskSnapshot>();
+
+  @override
+  Stream<TaskSnapshot> get snapshotEvents => _events.stream;
+
+  void progress(int bytes) => _events.add(_UploadSnapshot(bytes));
+
+  void succeed() {
+    _completion.complete(_UploadSnapshot(100));
+    unawaited(_events.close());
+  }
+
+  void fail(Object error) {
+    _events.addError(error);
+    _completion.completeError(error);
+    unawaited(_events.close());
+  }
 
   @override
   Future<S> then<S>(
     FutureOr<S> Function(TaskSnapshot) onValue, {
     Function? onError,
   }) =>
-      completion.then(onValue, onError: onError);
+      _completion.future.then(onValue, onError: onError);
 
   @override
   Future<bool> cancel() async {
     storage.cancellations++;
+    if (!_completion.isCompleted) fail(_storageError('canceled'));
     return true;
   }
 }
@@ -138,7 +174,7 @@ class _ClaimReference extends Fake
   Future<DocumentSnapshot<Map<String, dynamic>>> get([
     GetOptions? options,
   ]) async {
-    expect(options?.source, Source.server);
+    expectSync(options?.source, Source.server);
     db.serverReads++;
     if (db.writeGate?.isCompleted == false) {
       throw FirebaseException(plugin: 'cloud_firestore', code: 'unavailable');
@@ -162,7 +198,7 @@ class _ClaimReference extends Fake
 
   @override
   Future<void> update(Map<Object, Object?> data) async {
-    expect(
+    expectSync(
         data.keys, unorderedEquals(['supporting_document_urls', 'updated_at']));
     if (db.updateFailures > 0) {
       db.updateFailures--;
@@ -257,7 +293,6 @@ void main() {
       firestore: db,
       storage: storage,
       firestoreTimeout: firestoreTimeout,
-      uploadTimeout: const Duration(milliseconds: 10),
       retryDelay: Duration.zero,
     );
     submission = service.startExpenseSubmission(_club, _uid);
@@ -282,7 +317,7 @@ void main() {
     try {
       await request;
     } on ExpenseDocumentsPending catch (error) {
-      expect(error.claimId, submission.claimId);
+      expectSync(error.claimId, submission.claimId);
       return error;
     }
     throw TestFailure('Expected an incomplete receipt submission');
@@ -377,14 +412,111 @@ void main() {
     });
   }
 
-  test('cancels each stuck upload attempt and stops after three', () async {
-    storage.stuck.add(first.path);
+  testWidgets('a slow upload with steady progress finishes in one attempt',
+      (tester) async {
+    storage.manualUploads.add(first.path);
 
-    final failure = await pending(submit([first]));
-    expect(failure.failedFiles, [first]);
+    final result = submit([first]);
+    await tester.pump();
+    for (var bytes = 10; bytes <= 30; bytes += 10) {
+      await tester.pump(const Duration(seconds: 20));
+      storage.uploads.single.progress(bytes);
+      await tester.pump();
+    }
+    storage.uploads.single.succeed();
+    await tester.pump();
+
+    expect(await result, submission.claimId);
+    expect(storage.attempts, [first.path]);
+    expect(storage.cancellations, 0);
+    expect(storage.unsubscribed, 1);
+    expect((await readClaim())['supporting_document_urls'], [url(1)]);
+  });
+
+  testWidgets('cancels uploads with no new bytes and stops after three',
+      (tester) async {
+    storage.manualUploads.add(first.path);
+    final result = pending(submit([first]));
+    await tester.pump();
+    for (var attempt = 1; attempt <= 3; attempt++) {
+      final upload = storage.uploads.last;
+      await tester.pump(const Duration(seconds: 20));
+      upload.progress(1);
+      await tester.pump();
+      await tester.pump(const Duration(seconds: 20));
+      upload.progress(1);
+      await tester.pump();
+      expect(storage.cancellations, attempt - 1);
+      await tester.pump(const Duration(seconds: 10));
+      await tester.pump();
+      expect(storage.cancellations, attempt);
+    }
+
+    expect((await result).failedFiles, [first]);
     expect(storage.attempts, List.filled(3, first.path));
     expect(storage.paths.toSet(), hasLength(1));
-    expect(storage.cancellations, 3);
+    expect(storage.unsubscribed, 3);
+  });
+
+  testWidgets('cancels an upload at five minutes even with fresh progress',
+      (tester) async {
+    storage.manualUploads.add(first.path);
+    final result = submit([first]);
+    await tester.pump();
+    for (var step = 1; step <= 14; step++) {
+      await tester.pump(const Duration(seconds: 20));
+      storage.uploads.single.progress(step);
+      await tester.pump();
+    }
+    expect(storage.cancellations, 0);
+    await tester.pump(const Duration(seconds: 20));
+    await tester.pump();
+    expect(storage.cancellations, 1);
+    expect(storage.uploads, hasLength(2));
+    storage.uploads.last.succeed();
+    await tester.pump();
+
+    expect(await result, submission.claimId);
+    expect(storage.unsubscribed, 2);
+    expect(storage.urlCalls, [storage.paths.last]);
+  });
+
+  test('retries a transient URL failure without a second putFile', () async {
+    storage.urlLookup = (path) async {
+      if (storage.urlCalls.length == 1) throw _storageError('unavailable');
+      return _Storage.url(path);
+    };
+
+    expect(await submit([first]), submission.claimId);
+    expect(storage.attempts, [first.path]);
+    expect(storage.urlCalls, List.filled(2, storage.paths.single));
+    expect((await readClaim())['supporting_document_urls'], [url(1)]);
+  });
+
+  testWidgets(
+      'a timed-out URL stays retryable after three lookups without re-upload',
+      (tester) async {
+    storage.urlLookup = (_) => Completer<String>().future;
+    final result = pending(submit([first]));
+    await tester.pump();
+    for (var attempt = 1; attempt <= 3; attempt++) {
+      expect(storage.urlCalls, hasLength(attempt));
+      await tester.pump(const Duration(seconds: 15));
+      await tester.pump();
+    }
+    final failure = await result;
+    expect(failure.failedFiles, isEmpty);
+    expect(failure.unlinkedDocumentCount, 1);
+    expect(failure.unlinkedUrls, isEmpty);
+    expect(storage.cancellations, 0);
+
+    storage.urlLookup = null;
+    final retried = retry(failure);
+    await tester.pump();
+    expect(await retried, submission.claimId);
+    expect(storage.attempts, [first.path]);
+    expect(storage.urlCalls, List.filled(4, storage.paths.single));
+    expect((await readClaim())['supporting_document_urls'], [url(1)]);
   });
 
   test('stops before uploading if the account changes during creation',

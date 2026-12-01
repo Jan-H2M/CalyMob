@@ -518,7 +518,7 @@ class _CreateExpenseScreenState extends State<CreateExpenseScreen> {
           : null;
     }
     final failed = pending.failedFiles.length;
-    final unlinked = pending.unlinkedUrls.length;
+    final unlinked = pending.unlinkedDocumentCount;
     return [
       'Votre demande a été créée.',
       if (failed == 1) '1 justificatif n’a pas été envoyé.',

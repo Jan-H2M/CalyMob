@@ -34,19 +34,24 @@ class ExpenseDocumentsPending implements Exception {
   ExpenseDocumentsPending._(
     this._submission,
     Map<int, XFile> failedUploads,
+    List<String> pendingDownloadPaths,
     List<String> uploadedUrls,
     List<String> unlinkedUrls,
   )   : _failedUploads = Map.unmodifiable(failedUploads),
+        _pendingDownloadPaths = List.unmodifiable(pendingDownloadPaths),
         uploadedUrls = List.unmodifiable(uploadedUrls),
         unlinkedUrls = List.unmodifiable(unlinkedUrls);
 
   final ExpenseClaimSubmission _submission;
   final Map<int, XFile> _failedUploads;
+  final List<String> _pendingDownloadPaths;
   final List<String> uploadedUrls;
   final List<String> unlinkedUrls;
 
   String get claimId => _submission.claimId;
   Iterable<XFile> get failedFiles => _failedUploads.values;
+  int get unlinkedDocumentCount =>
+      _pendingDownloadPaths.length + unlinkedUrls.length;
 }
 
 /// Service de gestion des demandes de remboursement.
@@ -61,22 +66,23 @@ class ExpenseService {
 
   final FirebaseStorage? _storage;
   final Duration _firestoreTimeout;
-  final Duration _uploadTimeout;
   final Duration _retryDelay;
 
   ExpenseService({
     FirebaseFirestore? firestore,
     FirebaseStorage? storage,
     Duration firestoreTimeout = const Duration(seconds: 10),
-    Duration uploadTimeout = const Duration(seconds: 12),
     Duration retryDelay = const Duration(milliseconds: 250),
   })  : _firestore = firestore ?? FirebaseFirestore.instance,
         _storage = storage,
         _firestoreTimeout = firestoreTimeout,
-        _uploadTimeout = uploadTimeout,
         _retryDelay = retryDelay;
 
   static const String _collection = 'expense_claims';
+  static const _uploadStallTimeout = Duration(seconds: 30);
+  static const _uploadAttemptLimit = Duration(minutes: 5);
+  static const _downloadUrlTimeout = Duration(seconds: 15);
+  static const _cancelTimeout = Duration(seconds: 5);
 
   /// Stream des demandes de l'utilisateur
   Stream<List<ExpenseClaim>> getUserExpensesStream(
@@ -171,7 +177,7 @@ class ExpenseService {
     });
 
     return _sendDocuments(
-      ExpenseDocumentsPending._(submission, photoFiles.asMap(), [], []),
+      ExpenseDocumentsPending._(submission, photoFiles.asMap(), [], [], []),
       isCurrentAccount,
     );
   }
@@ -248,6 +254,8 @@ class ExpenseService {
     _checkAccount(isCurrentAccount);
     final submission = pending._submission;
     final failedUploads = <int, XFile>{};
+    final pathsToResolve = [...pending._pendingDownloadPaths];
+    final pendingDownloadPaths = <String>[];
     final uploadedUrls = [...pending.uploadedUrls];
     final unlinkedUrls = [...pending.unlinkedUrls];
 
@@ -257,18 +265,38 @@ class ExpenseService {
       final clubId = submission._clubId;
       for (final entry in pending._failedUploads.entries) {
         _checkAccount(isCurrentAccount);
+        final path =
+            'clubs/$clubId/demandes/${submission.claimId}/photo_${entry.key + 1}.jpg';
         try {
-          final url = await _uploadPhoto(
-            'clubs/$clubId/demandes/${submission.claimId}/photo_${entry.key + 1}.jpg',
-            File(entry.value.path),
+          final ref = (_storage ?? FirebaseStorage.instance).ref(path);
+          await _retryStorage(
+            () => _waitForUpload(ref.putFile(
+              File(entry.value.path),
+              SettableMetadata(contentType: 'image/jpeg'),
+            )),
             isCurrentAccount,
           );
-          uploadedUrls.add(url);
-          unlinkedUrls.add(url);
+          pathsToResolve.add(path);
         } catch (error) {
           debugPrint('Erreur envoi justificatif : $error');
           failedUploads[entry.key] = entry.value;
         }
+      }
+    }
+
+    for (final path in pathsToResolve) {
+      _checkAccount(isCurrentAccount);
+      try {
+        final ref = (_storage ?? FirebaseStorage.instance).ref(path);
+        final url = await _retryStorage(
+          () => ref.getDownloadURL().timeout(_downloadUrlTimeout),
+          isCurrentAccount,
+        );
+        uploadedUrls.add(url);
+        unlinkedUrls.add(url);
+      } catch (error) {
+        debugPrint('Erreur récupération du lien du justificatif : $error');
+        pendingDownloadPaths.add(path);
       }
     }
 
@@ -285,10 +313,13 @@ class ExpenseService {
       }
     }
 
-    if (failedUploads.isNotEmpty || unlinkedUrls.isNotEmpty) {
+    if (failedUploads.isNotEmpty ||
+        pendingDownloadPaths.isNotEmpty ||
+        unlinkedUrls.isNotEmpty) {
       throw ExpenseDocumentsPending._(
         submission,
         failedUploads,
+        pendingDownloadPaths,
         uploadedUrls,
         unlinkedUrls,
       );
@@ -296,41 +327,81 @@ class ExpenseService {
     return submission.claimId;
   }
 
-  Future<String> _uploadPhoto(
-    String path,
-    File file,
+  Future<T> _retryStorage<T>(
+    Future<T> Function() attempt,
     bool Function() isCurrentAccount,
   ) async {
-    final ref = (_storage ?? FirebaseStorage.instance).ref(path);
     const maxAttempts = 3;
-    for (var attempt = 1;; attempt++) {
+    for (var number = 1;; number++) {
       _checkAccount(isCurrentAccount);
       try {
-        final task =
-            ref.putFile(file, SettableMetadata(contentType: 'image/jpeg'));
-        var timedOut = false;
-        return await task.then((_) {
-          if (timedOut) throw TimeoutException('Envoi du justificatif expiré');
-          _checkAccount(isCurrentAccount);
-          return ref.getDownloadURL();
-        }).timeout(
-          _uploadTimeout,
-          onTimeout: () {
-            timedOut = true;
-            unawaited(_cancelUpload(task));
-            throw TimeoutException('Envoi du justificatif expiré');
-          },
-        );
+        return await attempt();
       } catch (error) {
-        if (attempt == maxAttempts || !_isTransient(error)) rethrow;
-        await Future<void>.delayed(_retryDelay * attempt);
+        if (number == maxAttempts || !_isTransient(error)) rethrow;
+        await Future<void>.delayed(_retryDelay * number);
+      }
+    }
+  }
+
+  Future<void> _waitForUpload(UploadTask task) async {
+    final completion = Completer<void>();
+    StreamSubscription<TaskSnapshot>? snapshots;
+    Timer? stallTimer;
+    var bytesTransferred = 0;
+    var timedOut = false;
+
+    void fail(Object error, StackTrace stack) {
+      if (!completion.isCompleted) completion.completeError(error, stack);
+    }
+
+    void resetStallTimer() {
+      stallTimer?.cancel();
+      stallTimer = Timer(_uploadStallTimeout, () {
+        fail(
+          TimeoutException('Envoi du justificatif interrompu'),
+          StackTrace.current,
+        );
+      });
+    }
+
+    final absoluteTimer = Timer(_uploadAttemptLimit, () {
+      fail(
+        TimeoutException('Durée maximale d’envoi du justificatif dépassée'),
+        StackTrace.current,
+      );
+    });
+    try {
+      resetStallTimer();
+      snapshots = task.snapshotEvents.listen((snapshot) {
+        if (completion.isCompleted) return;
+        final previousBytes = bytesTransferred;
+        bytesTransferred = snapshot.bytesTransferred;
+        if (bytesTransferred > previousBytes) resetStallTimer();
+      }, onError: fail);
+      // Firebase can report the same error on the stream and on the task.
+      // Consume both, including errors delivered after a timeout.
+      unawaited(task.then<void>((_) {
+        if (!completion.isCompleted) completion.complete();
+      }, onError: fail));
+      await completion.future;
+    } on TimeoutException {
+      timedOut = true;
+      rethrow;
+    } finally {
+      stallTimer?.cancel();
+      absoluteTimer.cancel();
+      if (timedOut) await _cancelUpload(task);
+      try {
+        await snapshots?.cancel().timeout(_cancelTimeout);
+      } catch (error) {
+        debugPrint('Erreur arrêt du suivi de l’envoi : $error');
       }
     }
   }
 
   Future<void> _cancelUpload(UploadTask task) async {
     try {
-      await task.cancel().timeout(_uploadTimeout);
+      await task.cancel().timeout(_cancelTimeout);
     } catch (error) {
       debugPrint('Erreur annulation de l’envoi : $error');
     }
