@@ -10,6 +10,24 @@ import 'package:url_launcher/url_launcher.dart';
 
 import 'app_update_prompt_policy.dart';
 
+/// Resultaat van het ophalen van live store-versies voor de sync-knop.
+class StoreLiveVersions {
+  /// Live iOS App Store versie, null als de iTunes Lookup API niet bereikbaar was.
+  final String? iosVersion;
+
+  /// Live Android Play Store versie, null als de Play Store niet bereikbaar was.
+  final String? androidVersion;
+
+  const StoreLiveVersions({this.iosVersion, this.androidVersion});
+
+  bool get iosFailed => iosVersion == null;
+  bool get androidFailed => androidVersion == null;
+  bool get bothFailed => iosFailed && androidFailed;
+
+  /// True als beide stores bereikbaar waren — sync is pas mogelijk als dit true is.
+  bool get canSync => iosVersion != null && androidVersion != null;
+}
+
 /// Status van een app update check
 class AppUpdateStatus {
   final bool updateAvailable;
@@ -368,6 +386,30 @@ class AppUpdateService {
       if (partsA[i] < partsB[i]) return false;
     }
     return false; // gelijk
+  }
+
+  /// Haal de live versies op uit de App Store (iOS) en Play Store (Android)
+  /// in parallel. Null in een veld betekent dat die store niet bereikbaar was.
+  ///
+  /// Gebruik voor de admin store-sync knop (Jan-only). Roept de bestaande
+  /// private store-fetch methoden aan zodat er geen dubbele HTTP-logica is.
+  static Future<StoreLiveVersions> fetchBothStoreVersions() async {
+    final results = await Future.wait([
+      _getAppStoreVersion(),
+      _getPlayStoreVersion(),
+    ]);
+    return StoreLiveVersions(
+      iosVersion: results[0],
+      androidVersion: results[1],
+    );
+  }
+
+  /// Kies de laagste van twee semver versies.
+  /// Geeft null terug als een van beide ontbreekt (dan kan er niet gesynchroniseerd worden).
+  static String? pickLowestVersion(String? a, String? b) {
+    if (a == null || b == null) return null;
+    // Als a nieuwer is dan b, is b de laagste
+    return _isNewer(a, b) ? b : a;
   }
 
   /// Reset de in-memory cache (bijv. na een pull-to-refresh).
