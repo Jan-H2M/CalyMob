@@ -45,10 +45,13 @@ not redeploy Firestore rules and does not write `settings/app_version`.
 - **Google Play:** the public production storefront shows version 1.30.10
   (page updated 2026-11-27). Live production versionCode is confirmed again
   before the 1.30.11 upload.
-- **Next reservation:** Xcode Cloud's latest completed run is 556
-  (`SUCCEEDED`). The next product-wide build number is 557.
+- **Next reservation:** this release branch records **1.30.11+557**. Xcode
+  Cloud's latest completed run is 556 (`SUCCEEDED`); build 557 is the next
+  product-wide number. The public notes are generic stability improvements and
+  do not mention the Jan-only store-sync button.
 - **Backend/data scope:** no Firebase deployment or Firestore write belongs to
-  this documentation update.
+  this release. The `settings/app_version` document and `minSupportedVersion`
+  are left unchanged.
 
 ## Store state as of 2026-11-24 (superseded 2026-12-01)
 
