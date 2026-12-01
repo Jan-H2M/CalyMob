@@ -6,8 +6,9 @@ const { executePhysicalOperation: run }=require('../../src/boutique/physicalOper
 const hash=v=>createHash('sha256').update(JSON.stringify(v)).digest('hex');
 function dbFrom(data){
  const docs=new Map(Object.entries(data));
- const ref=path=>({path,id:path.split('/').at(-1),collection(n){return ref(`${path}/${n}`)},doc(n){return ref(`${path}/${n}`)},where(field,op,value){return {...this,query:{field,value},limit(n){return {...this,max:n}}}}});
- const db={docs,collection:n=>ref(n),runTransaction:async fn=>{const writes=[]; const tx={get:async r=>r.query?(()=>{const rows=[...docs].filter(([k,v])=>k.startsWith(r.path+'/')&&k.slice(r.path.length+1).indexOf('/')<0&&v[r.query.field]===r.query.value).slice(0,r.max).map(([k,v])=>({id:k.split('/').at(-1),ref:ref(k),exists:true,data:()=>v}));return {docs:rows,size:rows.length}})():({id:r.id,ref:r,exists:docs.has(r.path),data:()=>docs.get(r.path)}),set:(r,v)=>writes.push(['set',r,v]),update:(r,v)=>writes.push(['update',r,v]),create:(r,v)=>writes.push(['create',r,v])};const result=await fn(tx);for(const [kind,r,v] of writes){if(kind==='create'&&docs.has(r.path))throw Error('duplicate');docs.set(r.path,kind==='update'?{...docs.get(r.path),...v}:v);}return result;}};return db;
+ const ref=(path,isCollection=false)=>({path,id:path.split('/').at(-1),isCollection,collection(n){return ref(`${path}/${n}`,true)},doc(n){return ref(`${path}/${n}`)},where(field,op,value){return {...this,query:{field,op,value},limit(n){return {...this,max:n}}}}});
+ const rowsFor=r=>[...docs].filter(([k])=>k.startsWith(r.path+'/')&&k.slice(r.path.length+1).indexOf('/')<0).filter(([,v])=>!r.query||(r.query.op==='!='?v[r.query.field]!==r.query.value:v[r.query.field]===r.query.value)).slice(0,r.max).map(([k,v])=>({id:k.split('/').at(-1),ref:ref(k),exists:true,data:()=>v}));
+ const db={docs,collection:n=>ref(n,true),runTransaction:async fn=>{const writes=[]; const tx={get:async r=>r.query||r.isCollection?(()=>{const rows=rowsFor(r);return {docs:rows,size:rows.length}})():({id:r.id,ref:r,exists:docs.has(r.path),data:()=>docs.get(r.path)}),set:(r,v)=>writes.push(['set',r,v]),update:(r,v)=>writes.push(['update',r,v]),create:(r,v)=>writes.push(['create',r,v])};const result=await fn(tx);for(const [kind,r,v] of writes){if(kind==='create'&&docs.has(r.path))throw Error('duplicate');docs.set(r.path,kind==='update'?{...docs.get(r.path),...v}:v);}return result;}};return db;
 }
 test('manual handover is recorded truthfully, once, with payment and recipient checks',async()=>{
  const root='clubs/demo';const unit={productName:'Polo',variantLabel:'M',location:'Club',finish:'returned_embroidered',saleStatus:'sale_ready',destination:'customer_reserved',customerOrderId:'o1',customerLineId:'l1',pickupMissionId:'m1'};
@@ -31,9 +32,26 @@ test('atelier status, reversible dispatch and comments preserve the physical pie
  async function change(action,note){const unit=(await run(db,{uid:'rb'},{clubId:'demo',action:'lookup',unitId:'p1'})).unit;return run(db,{uid:'rb'},{clubId:'demo',action,expectedActorId:'rb',units:[{id:unit.id,revision:unit.revision}],idempotencyKey:`workshop-action-${++n}-unique`,...(note?{note}:{})});}
  await assert.rejects(change('sendJim'),{code:'failed-precondition'});
  await change('finishJim');await change('sendJim');
- let piece=db.docs.get(`${root}/boutique_physical_stock_units/p1`);assert.ok(piece.workshopReadyAt);assert.ok(piece.workshopDispatchedAt);
+ let piece=db.docs.get(`${root}/boutique_physical_stock_units/p1`);assert.ok(piece.workshopReadyAt);assert.ok(piece.workshopDispatchedAt);assert.equal(piece.finish,'at_jim');assert.equal(piece.saleStatus,'not_ready');
  await change('unsendJim');await change('reopenJim');await change('commentJim','Logo à revoir');
  piece=db.docs.get(`${root}/boutique_physical_stock_units/p1`);assert.equal(piece.workshopReadyAt,null);assert.equal(piece.workshopDispatchedAt,null);assert.equal(piece.atelierComment,'Logo à revoir');assert.deepEqual(piece.history.map(e=>e.kind),['workshop_ready','atelier_dispatched','atelier_dispatch_reopened','workshop_reopened','atelier_comment']);
+});
+
+test('Jim dispatch hands a customer piece over, completes its order, and only reverses before settlement',async()=>{
+ const root='clubs/demo';const piece={productName:'Polo',variantLabel:'M',location:'Jim',finish:'at_jim',saleStatus:'not_ready',destination:'customer_reserved',customerOrderId:'o-dispatch',customerLineId:'line',requiresEmbroidery:true,workshopReadyAt:new Date()};
+ const order={orderNumber:'BTQ-DISPATCH',status:'preparing',payment:{status:'paid'},buyer:{userId:'buyer',displayName:'Camille'},items:[{lineId:'line',qty:1,physicalStockUnitIds:['customer-piece'],fulfillmentStatus:'preparing',productionStatus:'in_progress'}]};
+ const db=dbFrom({[`${root}/members/rb`]:{member_status:'active',clubStatuten:['RB']},[`${root}/settings/feature_flags`]:{boutiqueQrEnabled:true,boutiqueMobileEnabled:true,boutiqueAccess:'tous'},[`${root}/orders/o-dispatch`]:order,[`${root}/boutique_physical_stock_units/customer-piece`]:piece});
+ let n=0;async function change(action){const unit=(await run(db,{uid:'rb'},{clubId:'demo',action:'lookup',unitId:'customer-piece'})).unit;return run(db,{uid:'rb'},{clubId:'demo',action,expectedActorId:'rb',units:[{id:unit.id,revision:unit.revision}],idempotencyKey:`customer-dispatch-${++n}-unique`});}
+ await change('sendJim');
+ let stored=db.docs.get(`${root}/boutique_physical_stock_units/customer-piece`),storedOrder=db.docs.get(`${root}/orders/o-dispatch`),line=storedOrder.items[0];
+ assert.deepEqual({finish:stored.finish,saleStatus:stored.saleStatus,handover:stored.handover.type},{finish:'returned_embroidered',saleStatus:'sold',handover:'workshop_dispatch'});
+ assert.equal(storedOrder.status,'delivered');assert.equal(line.fulfillmentStatus,'delivered');assert.equal(line.productionStatus,'done');assert.equal(line.handoverProofType,'workshop_dispatch');assert.ok(line.productionCompletedAt);
+ await change('unsendJim');
+ stored=db.docs.get(`${root}/boutique_physical_stock_units/customer-piece`);storedOrder=db.docs.get(`${root}/orders/o-dispatch`);line=storedOrder.items[0];
+ assert.deepEqual({finish:stored.finish,saleStatus:stored.saleStatus,handover:stored.handover},{finish:'at_jim',saleStatus:'not_ready',handover:null});
+ assert.equal(storedOrder.status,'preparing');assert.equal(line.fulfillmentStatus,'preparing');assert.equal(line.handoverProofType,undefined);assert.equal(line.productionCompletedAt,undefined);
+ await change('sendJim');db.docs.set(`${root}/boutique_personalization_settlements/settled`,{status:'draft',lines:[{key:'unit:customer-piece'}]});
+ await assert.rejects(change('unsendJim'),{code:'failed-precondition'});
 });
 
 test('mixed QR and manual partial handovers retain truthful per-piece proof and remain consistent',async()=>{

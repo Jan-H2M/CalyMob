@@ -342,7 +342,11 @@ async function executePhysicalOperation(db, actor, input, clock = Date.now) {
     const selected = wanted.map(unitId => unitMap.get(unitId));
     if (selected.some(unit => unit.inventoryExcluded)) fail('failed-precondition', 'Une pièce a été retirée du stock par correction. Actualisez et vérifiez le lot.');
     if (input.action !== 'mission') for (const unit of selected) {
-      if (unit.saleStatus === 'sold') fail('failed-precondition', 'Une pièce a déjà été remise. Actualisez le lot.');
+      const reversibleWorkshopDispatch = input.action === 'unsendJim'
+        && unit.destination === 'customer_reserved' && unit.saleStatus === 'sold'
+        && unit.finish === 'returned_embroidered' && unit.workshopDispatchedAt
+        && unit.handover?.type === 'workshop_dispatch';
+      if (unit.saleStatus === 'sold' && !reversibleWorkshopDispatch) fail('failed-precondition', 'Une pièce a déjà été remise. Actualisez le lot.');
       if (unit.revision !== input.units.find(u => u.id === unit.id).revision) fail('aborted', 'Une pièce a changé. Actualisez et vérifiez la sélection avant de confirmer.');
       if (['arrive','deliver'].includes(input.action) && !mission.unitIds.includes(unit.id)) fail('permission-denied', 'Une pièce ne fait pas partie de cette mission.');
       if (!['arrive','deliver'].includes(input.action) && ((['move','dispatch'].includes(input.action) && !text(input.sourceLocation, 160)) || (input.sourceLocation !== undefined && unit.location !== input.sourceLocation))) fail('failed-precondition', 'Toutes les pièces doivent être au lieu de cette session.');
@@ -509,12 +513,36 @@ async function executePhysicalOperation(db, actor, input, clock = Date.now) {
       if (unit.finish !== 'at_jim' || !unit.workshopReadyAt || unit.transportMissionId || unit.saleStatus === 'sold') fail('failed-precondition', 'La broderie ne peut plus être rouverte.');
       updateUnit(unit, { workshopReadyAt: null, workshopReadyBy: null, ...(unit.workshopDispatchedAt ? { workshopDispatchedAt: null, workshopDispatchedBy: null } : {}) }, [...(unit.workshopDispatchedAt ? [event('atelier_dispatch_reopened', { from: 'Expédié', to: 'À expédier' })] : []), event('workshop_reopened', { from: 'Terminée', to: 'En fabrication' })]);
     }
-    if (input.action === 'sendJim' || input.action === 'unsendJim') for (const unit of selected) {
-      if (unit.transportMissionId || unit.saleStatus === 'sold' || unit.finish === 'returned_embroidered') fail('failed-precondition', 'La pièce a quitté le suivi atelier.');
+    if (input.action === 'sendJim' || input.action === 'unsendJim') {
       const dispatched = input.action === 'sendJim';
-      if (dispatched && (!unit.workshopReadyAt || unit.finish !== 'at_jim' || !/^(chez |atelier )?jim$/i.test(String(unit.location || '').trim().replace(/\s+/g, ' ')) || (unit.customerOrderId && !paid(orderMap.get(unit.customerOrderId))))) fail('failed-precondition', 'Marquez d’abord la broderie comme terminée.');
-      if (dispatched === Boolean(unit.workshopDispatchedAt)) continue;
-      updateUnit(unit, dispatched ? { workshopDispatchedAt: now, workshopDispatchedBy: actor.uid } : { workshopDispatchedAt: null, workshopDispatchedBy: null }, [event(dispatched ? 'atelier_dispatched' : 'atelier_dispatch_reopened', dispatched ? { to: 'Expédié' } : { from: 'Expédié', to: 'À expédier' })]);
+      const activeSettlementKeys = new Set();
+      if (!dispatched) {
+        const settlements = await tx.get(club.collection('boutique_personalization_settlements'));
+        for (const settlement of settlements.docs) if (settlement.data()?.status !== 'cancelled') {
+          for (const line of settlement.data()?.lines || []) if (line?.key) activeSettlementKeys.add(line.key);
+        }
+      }
+      for (const unit of selected) {
+        const order = orderMap.get(unit.customerOrderId);
+        const line = order?.items.find(item => item.lineId === unit.customerLineId);
+        const customerDispatch = unit.destination === 'customer_reserved' && order && line;
+        const reversibleCustomerDispatch = customerDispatch && unit.saleStatus === 'sold'
+          && unit.finish === 'returned_embroidered' && unit.workshopDispatchedAt
+          && unit.handover?.type === 'workshop_dispatch';
+        if (unit.transportMissionId || (!reversibleCustomerDispatch && (unit.saleStatus === 'sold' || unit.finish === 'returned_embroidered'))) fail('failed-precondition', 'La pièce a quitté le suivi atelier.');
+        if (dispatched && (!unit.workshopReadyAt || unit.finish !== 'at_jim' || !/^(chez |atelier )?jim$/i.test(String(unit.location || '').trim().replace(/\s+/g, ' ')) || (unit.customerOrderId && !paid(order)))) fail('failed-precondition', 'Marquez d’abord la broderie comme terminée.');
+        if (dispatched === Boolean(unit.workshopDispatchedAt)) continue;
+        if (!dispatched && customerDispatch && (activeSettlementKeys.has(`unit:${unit.id}`) || activeSettlementKeys.has(`${order.id}:${line.lineId}`))) fail('failed-precondition', 'La remise expédiée ne peut plus être rouverte après son décompte Jim.');
+        if (customerDispatch) {
+          const handover = dispatched ? { type: 'workshop_dispatch', recipientMemberId: order.buyer?.userId || '', confirmedBy: actor.uid, confirmedByName: memberDisplayName(member), confirmedAt: now, location: unit.location, missionId: 'workshop_dispatch', operationId: order.id } : null;
+          updateUnit(unit, dispatched ? { workshopDispatchedAt: now, workshopDispatchedBy: actor.uid, finish: 'returned_embroidered', saleStatus: 'sold', handover } : { workshopDispatchedAt: null, workshopDispatchedBy: null, finish: 'at_jim', saleStatus: 'not_ready', handover: null }, [
+            event(dispatched ? 'atelier_dispatched' : 'atelier_dispatch_reopened', dispatched ? { to: 'Expédié' } : { from: 'Expédié', to: 'À expédier' }),
+            event('finish_changed', { from: unit.finish, to: dispatched ? 'returned_embroidered' : 'at_jim' }),
+            event('sale_changed', { from: unit.saleStatus, to: dispatched ? 'sold' : 'not_ready' }),
+            ...(dispatched ? [event('handover_confirmed', { to: 'Remis directement au client par Jim' })] : []),
+          ]);
+        } else updateUnit(unit, dispatched ? { workshopDispatchedAt: now, workshopDispatchedBy: actor.uid } : { workshopDispatchedAt: null, workshopDispatchedBy: null }, [event(dispatched ? 'atelier_dispatched' : 'atelier_dispatch_reopened', dispatched ? { to: 'Expédié' } : { from: 'Expédié', to: 'À expédier' })]);
+      }
     }
     if (input.action === 'setCustomStatus') {
       const status = text(input.customStatus, 120);
@@ -626,11 +654,28 @@ async function executePhysicalOperation(db, actor, input, clock = Date.now) {
         const peers = ids.map(k => unitMap.get(k));
         if (peers.some(u => !u || u.customerOrderId !== order.id || u.customerLineId !== line.lineId)) fail('failed-precondition', 'La réservation client est incohérente.');
         const delivered = peers.filter(u => u.saleStatus === 'sold');
-        if (delivered.some(u => !['member_qr', 'manual'].includes(u.handover?.type)
+        if (delivered.some(u => !['member_qr', 'manual', 'workshop_dispatch'].includes(u.handover?.type)
           || !id(order.buyer?.userId) || u.handover?.recipientMemberId !== order.buyer.userId
           || !id(u.handover?.operationId) || !ms(u.handover?.confirmedAt))) fail('failed-precondition', 'Une remise précédente de cette commande est à vérifier.');
         const allReady = ids.length === line.qty && peers.every(u => readyForReservation(u) || u.saleStatus === 'sold');
-        return { ...line, fulfillmentStatus: delivered.length === line.qty ? 'delivered' : allReady ? 'ready' : 'preparing', productionStatus: allReady ? ((lineNeedsProduction(line) || peers.some(u => u.requiresEmbroidery !== false)) ? 'done' : 'not_required') : peers.some(u => u.finish === 'at_jim') ? 'in_progress' : line.productionStatus || 'queued', ...(delivered.length > 0 && delivered.some(u => ['member_qr', 'manual'].includes(u.handover?.type)) ? { deliveredQty: delivered.length, deliveredPhysicalUnitIds: delivered.map(u => u.id), handoverProofType: delivered.every(u => u.handover?.type === 'member_qr') ? 'member_qr' : 'manual', ...(delivered.length === line.qty ? { deliveredAt: now, signatureStatus: delivered.every(u => u.handover?.type === 'member_qr') ? 'qr_confirmed' : 'manual_confirmed' } : {}) } : {}) };
+        const directWorkshopDispatch = delivered.some(u => u.handover?.type === 'workshop_dispatch');
+        const next = { ...line, fulfillmentStatus: delivered.length === line.qty ? 'delivered' : allReady ? 'ready' : 'preparing', productionStatus: allReady ? ((lineNeedsProduction(line) || peers.some(u => u.requiresEmbroidery !== false)) ? 'done' : 'not_required') : peers.some(u => u.finish === 'at_jim') ? 'in_progress' : line.productionStatus || 'queued' };
+        if (allReady && directWorkshopDispatch && next.productionStatus === 'done') next.productionCompletedAt = now;
+        else if (!allReady && line.handoverProofType === 'workshop_dispatch') delete next.productionCompletedAt;
+        if (delivered.length > 0) {
+          next.deliveredQty = delivered.length;
+          next.deliveredPhysicalUnitIds = delivered.map(u => u.id);
+          next.handoverProofType = delivered.every(u => u.handover?.type === 'member_qr') ? 'member_qr' : delivered.every(u => u.handover?.type === 'workshop_dispatch') ? 'workshop_dispatch' : 'manual';
+          if (delivered.length === line.qty) {
+            next.deliveredAt = now;
+            if (next.handoverProofType === 'member_qr') next.signatureStatus = 'qr_confirmed';
+            else if (next.handoverProofType === 'manual') next.signatureStatus = 'manual_confirmed';
+            else delete next.signatureStatus;
+          }
+        } else if (line.handoverProofType === 'workshop_dispatch') {
+          delete next.deliveredQty; delete next.deliveredPhysicalUnitIds; delete next.handoverProofType; delete next.deliveredAt; delete next.signatureStatus;
+        }
+        return next;
       });
       if (JSON.stringify(items) !== JSON.stringify(order.items)) {
         const next = { ...order, items, status: items.every(i => i.fulfillmentStatus === 'delivered') ? 'delivered' : items.every(i => ['ready','delivered'].includes(i.fulfillmentStatus)) ? 'ready' : 'preparing', updatedAt: now };
