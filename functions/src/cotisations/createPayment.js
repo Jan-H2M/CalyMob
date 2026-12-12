@@ -1,3 +1,4 @@
+const crypto = require('node:crypto');
 const { onCall, HttpsError } = require('firebase-functions/v2/https');
 const admin = require('firebase-admin');
 const {
@@ -17,24 +18,11 @@ const {
 const { sendEmailWithConfig } = require('../utils/emailDelivery');
 const { memberFirstName, memberLastName } = require('../utils/memberName');
 
-function cleanToken(value, length = 3) {
-  const normalized = String(value || '')
-    .normalize('NFD')
-    .replace(/[\u0300-\u036f]/g, '')
-    .replace(/[^a-zA-Z0-9]/g, '')
-    .toUpperCase();
-  return normalized.substring(0, length).padEnd(length, 'X');
-}
-
-function resolveMemberName(member) {
+function resolveDisplayName(member) {
   const first = memberFirstName(member);
   const last = memberLastName(member);
   const display = String(member.displayName || member.display_name || '').trim();
-  return {
-    first,
-    last,
-    displayName: display || `${first} ${last}`.trim() || 'Membre',
-  };
+  return display || [first, last].join(' ').trim() || 'Membre';
 }
 
 function resolveLifrasId(member, uid) {
@@ -44,22 +32,29 @@ function resolveLifrasId(member, uid) {
   return `MID${String(uid || '').replace(/[^a-zA-Z0-9]/g, '').substring(0, 8).toUpperCase()}`;
 }
 
-function buildCommunication({ year, firstName, lastName, lifrasId }) {
-  return `+++COT-${year}-${cleanToken(firstName)}-${cleanToken(lastName)}-ID${lifrasId}+++`;
-}
-
 function resolvePrice(tariff, period) {
   return period === 'sept_dec' ? tariff.price_sept_dec : tariff.price_jan_dec;
 }
 
-function resolveRequestedPeriod(requestedPeriod, member) {
-  if (requestedPeriod === 'sept_dec' || requestedPeriod === 'jan_dec') {
-    return requestedPeriod;
+function resolveEligiblePeriod(member, season, policy) {
+  if (member.membership_period === 'jan_dec') {
+    return { period: 'jan_dec', periodReason: 'assigned_standard' };
   }
-  if (member.membership_period === 'sept_dec' || member.membership_period === 'jan_dec') {
-    return member.membership_period;
+  const firstSeptember = String(season.start_year) + '-09-01';
+  const lastDecember = String(season.start_year) + '-12-31';
+  const configured = policy.septDecStartDate;
+  const cutoff = typeof configured === 'string' && calendarDate(configured) === configured
+    && configured >= firstSeptember && configured <= lastDecember
+    ? configured : firstSeptember;
+  const joined = calendarDate(member.date_adhesion) || calendarDate(member.date_inscription);
+  if (policy.septDecEnabled !== false && joined && joined >= cutoff && joined <= lastDecember) {
+    return { period: 'sept_dec', periodReason: 'eligible_join_date' };
   }
-  return 'jan_dec';
+  return {
+    period: 'jan_dec',
+    periodReason: member.membership_period === 'sept_dec'
+      ? 'assigned_extended_not_eligible' : 'standard_policy',
+  };
 }
 
 function resolveValidityUntil(startYear, period) {
@@ -67,11 +62,11 @@ function resolveValidityUntil(startYear, period) {
   return admin.firestore.Timestamp.fromDate(new Date(Date.UTC(year, 0, 31, 12, 0, 0)));
 }
 
-async function resolveClubBankSettings(clubRef) {
+async function resolveClubBankSettings(clubRef, transaction) {
   const [bankSnap, generalSnap, clubInfoSnap] = await Promise.all([
-    clubRef.collection('settings').doc('bank').get(),
-    clubRef.collection('settings').doc('general').get(),
-    clubRef.collection('settings').doc('club_info').get(),
+    transaction.get(clubRef.collection('settings').doc('bank')),
+    transaction.get(clubRef.collection('settings').doc('general')),
+    transaction.get(clubRef.collection('settings').doc('club_info')),
   ]);
 
   const bank = bankSnap.exists ? bankSnap.data() : {};
@@ -158,6 +153,7 @@ async function sendCotisationPaymentEmail({
   communication,
   bankSettings,
   qrDataUrl,
+  authorizeDelivery,
 }) {
   const recipientEmail = String(member.email || '').trim();
   if (!recipientEmail) {
@@ -198,6 +194,8 @@ async function sendCotisationPaymentEmail({
   const configuredFromName = emailSettings.provider === 'gmail'
     ? (emailSettings.emailConfig.gmail?.fromName || emailSettings.clubName)
     : (emailSettings.emailConfig.resend?.fromName || emailSettings.clubName);
+  if (authorizeDelivery && !await authorizeDelivery()) return null;
+
   const result = await sendEmailWithConfig(emailSettings.emailConfig, {
     to: recipientEmail,
     subject,
@@ -221,6 +219,8 @@ async function sendCotisationPaymentEmail({
   await Promise.all([
     paymentRef.update({
       email_sent_at: now,
+      email_sending_until: null,
+      email_handoff_started_at: null,
       email_status: 'sent',
       email_resend_id: result.provider === 'resend' ? result.messageId || null : null,
       email_gmail_id: result.provider === 'gmail' ? result.messageId || null : null,
@@ -275,226 +275,280 @@ async function sendCotisationPaymentEmail({
   return now;
 }
 
-async function resolveAccountingCode(clubRef, tariffCode) {
-  const snap = await clubRef.collection('settings').doc('cotisation_accounting').get();
-  const data = snap.exists ? snap.data() : {};
-  const byTariff = data.byTariffCode && typeof data.byTariffCode === 'object' ? data.byTariffCode : {};
-  if (typeof byTariff[tariffCode] === 'string' && byTariff[tariffCode].trim()) {
-    return byTariff[tariffCode].trim();
-  }
-  if (typeof data.defaultCode === 'string' && data.defaultCode.trim()) {
-    return data.defaultCode.trim();
-  }
-  if (String(tariffCode || '').includes('instruct')) return '730-00-713';
-  if (String(tariffCode || '').includes('nageur')) return '730-00-715';
-  if (String(tariffCode || '').includes('2')) return '730-00-716';
-  return '730-00-712';
-}
-
 exports.sendCotisationPaymentEmail = sendCotisationPaymentEmail;
 
-exports.createCotisationPayment = onCall(
-  {
-    region: REGION,
-    memory: '256MiB',
-    timeoutSeconds: 60,
-    maxInstances: 10,
-  },
-  async (request) => {
-    if (!request.auth || !request.auth.uid) {
-      throw new HttpsError('unauthenticated', 'Authentification requise');
+const EMAIL_CLAIM_MS = 120_000;
+const EMAIL_RESEND_COOLDOWN_MS = 30_000;
+const brusselsDate = new Intl.DateTimeFormat('sv-SE', {
+  timeZone: 'Europe/Brussels', year: 'numeric', month: '2-digit', day: '2-digit',
+});
+
+function calendarDate(value) {
+  if (!value) return null;
+  if (typeof value === 'string') {
+    const localDate = value.match(/^(\d{2})\/(\d{2})\/(\d{4})$/);
+    if (localDate) value = `${localDate[3]}-${localDate[2]}-${localDate[1]}`;
+  }
+  const date = value.toDate?.() || new Date(value);
+  return Number.isFinite(date.getTime()) ? brusselsDate.format(date) : null;
+}
+
+function paymentResponse(paymentId, data, alreadyExists, emailDelivery) {
+  return {
+    paymentId,
+    status: data.status,
+    period: data.period,
+    alreadyExists,
+    emailDelivery,
+    orderNumber: data.payment_communication,
+    paymentCommunication: data.payment_communication,
+    amount: data.amount,
+    iban: data.iban || null,
+    beneficiary: data.beneficiary || null,
+    epcPayload: data.epcPayload || null,
+    qrDataUrl: data.qrDataUrl || null,
+    validityUntil: data.validity_until?.toDate?.().toISOString() || null,
+    emailSentAt: data.email_sent_at?.toDate?.().toISOString() || null,
+  };
+}
+
+async function readPaymentContext(clubRef, uid, transaction) {
+  const [memberSnap, activeSeason, policy] = await Promise.all([
+    transaction.get(clubRef.collection('members').doc(uid)),
+    transaction.get(clubRef.collection('membership_seasons').where('is_active', '==', true).limit(2)),
+    transaction.get(clubRef.collection('settings').doc('cotisation_policy')),
+  ]);
+  if (!memberSnap.exists) throw buildDomainError('MEMBER_NOT_FOUND', 'Membre introuvable');
+  if (activeSeason.docs.length !== 1) {
+    throw buildDomainError('SEASON_NOT_FOUND', 'La saison de cotisation active doit être configurée.');
+  }
+  const member = memberSnap.data();
+  const seasonDoc = activeSeason.docs[0];
+  const season = seasonDoc.data();
+  const startYear = Number(season.start_year);
+  if (!Number.isInteger(startYear) || startYear < 2000 || startYear > 9997) {
+    throw buildDomainError('SEASON_NOT_FOUND', 'L’année de la saison de cotisation est invalide.');
+  }
+  const eligibility = resolveEligiblePeriod(member, season, policy.data() || {});
+  return { member, seasonId: seasonDoc.id, season, startYear, ...eligibility };
+}
+
+async function readSeasonPayments(payments, uid, seasonId, transaction) {
+  const [current, legacy] = await Promise.all([
+    transaction.get(payments.where('memberId', '==', uid)),
+    transaction.get(payments.where('member_id', '==', uid)),
+  ]);
+  return [...new Map([...current.docs, ...legacy.docs]
+    .map((payment) => [payment.id, payment])).values()]
+    .filter((payment) => (payment.get('seasonId') || payment.get('season_id')) === seasonId);
+}
+
+function isAlreadyCovered(member, validityUntil, seasonPayments) {
+  const currentValidity = calendarDate(member.cotisation_validite);
+  return Boolean(currentValidity && currentValidity >= calendarDate(validityUntil))
+    || seasonPayments.some((payment) => payment.get('status') === 'paid');
+}
+
+function pendingConflict(pending, period) {
+  return pending.length > 1 || (pending.length === 1 && pending[0].get('period') !== period);
+}
+
+const REFERENCE_ALPHABET = 'ABCDEFGHJKMNPQRSTUVWXYZ23456789';
+const REFERENCE_LENGTH = 10;
+
+async function findAvailableReferenceToken(clubRef, payments, transaction) {
+  const reservations = clubRef.collection('cotisation_reference_tokens');
+  for (let attempt = 0; attempt < 8; attempt += 1) {
+    const token = Array.from({ length: REFERENCE_LENGTH },
+      () => REFERENCE_ALPHABET[crypto.randomInt(REFERENCE_ALPHABET.length)]).join('');
+    const reservationRef = reservations.doc(token);
+    const [reservation, existing] = await Promise.all([
+      transaction.get(reservationRef),
+      transaction.get(payments.where('reference_token', '==', token).limit(1)),
+    ]);
+    if (!reservation.exists && existing.empty) return { token, reservationRef };
+  }
+  throw new HttpsError('unavailable', 'Impossible de réserver une référence de cotisation. Réessayez.');
+}
+
+async function authorizeEmailHandoff(db, paymentRef, emailClaimUntil) {
+  return db.runTransaction(async (transaction) => {
+    const payment = await transaction.get(paymentRef);
+    if (payment.get('status') !== 'awaiting_payment') return false;
+
+    const now = admin.firestore.Timestamp.now();
+    const claimExpiry = payment.get('email_sending_until')?.toMillis();
+    if (claimExpiry !== emailClaimUntil.toMillis() || claimExpiry <= now.toMillis()) {
+      throw new HttpsError('unavailable', 'La demande d’email a expiré. Réessayez.');
+    }
+    transaction.update(paymentRef, { email_handoff_started_at: now });
+    return true;
+  });
+}
+
+async function preparePayment(db, clubId, uid, requestData) {
+  const clubRef = getClubRef(db, clubId);
+  const payments = clubRef.collection('cotisation_payments');
+  return db.runTransaction(async (transaction) => {
+    const { member, seasonId, season, startYear, period } = await readPaymentContext(clubRef, uid, transaction);
+    if ((requestData?.period != null && requestData.period !== period)
+        || (requestData?.seasonId != null && requestData.seasonId !== seasonId)) {
+      throw new HttpsError('failed-precondition', 'La période de cotisation a changé. Ouvrez à nouveau cet écran.',
+        { code: 'COTISATION_PERIOD_NOT_ELIGIBLE' });
+    }
+    const seasonPayments = await readSeasonPayments(payments, uid, seasonId, transaction);
+    const validityUntil = resolveValidityUntil(startYear, period);
+    if (isAlreadyCovered(member, validityUntil, seasonPayments)) {
+      return { response: { status: 'already_covered', emailDelivery: 'not_sent', period } };
     }
 
-    const db = admin.firestore();
-    const clubId = typeof request.data?.clubId === 'string' ? request.data.clubId.trim() : '';
-    if (!clubId) {
-      throw new HttpsError('invalid-argument', 'clubId manquant', { code: 'INVALID_INPUT' });
+    if (season.payment_status !== 'open') {
+      throw buildDomainError('COTISATION_CLOSED',
+        season.payment_message || 'Les cotisations ne sont pas ouvertes pour le moment.');
+    }
+    const obligationId = crypto.createHash('sha256')
+      .update(JSON.stringify([clubId, uid, seasonId, period])).digest('hex').toUpperCase();
+    const pending = seasonPayments.filter((payment) => payment.get('status') === 'awaiting_payment');
+    if (pendingConflict(pending, period)) {
+      throw new HttpsError('failed-precondition', 'Une demande de cotisation doit être vérifiée par le club.');
+    }
+    const existing = pending[0] || await transaction.get(payments.doc(obligationId));
+    const paymentRef = existing.ref;
+    const now = admin.firestore.Timestamp.now();
+    const emailClaimUntil = admin.firestore.Timestamp.fromMillis(now.toMillis() + EMAIL_CLAIM_MS);
+    const displayName = resolveDisplayName(member);
+    if (existing.exists && existing.get('status') === 'awaiting_payment') {
+      const data = existing.data();
+      if (data.email_sending_until?.toMillis() > now.toMillis()) {
+        return { response: paymentResponse(existing.id, data, true, 'sending') };
+      }
+      if (data.email_sent_at && (requestData?.resendEmail !== true
+          || now.toMillis() - data.email_sent_at.toMillis() < EMAIL_RESEND_COOLDOWN_MS)) {
+        return { response: paymentResponse(existing.id, data, true, 'not_sent') };
+      }
+      transaction.update(paymentRef, { email_sending_until: emailClaimUntil });
+      return { clubRef, member, displayName, paymentRef, season, data, emailClaimUntil, alreadyExists: true };
+    }
+    if (existing.exists) {
+      throw new HttpsError('failed-precondition', 'Votre demande de cotisation doit être vérifiée par le club.');
     }
 
-    const uid = request.auth.uid;
+    const tariffCode = member.membership_category_code;
+    if (!tariffCode) throw buildDomainError('MEMBERSHIP_CATEGORY_MISSING', 'Type de membre manquant');
+    const tariffs = Array.isArray(season.tariffs) ? season.tariffs : [];
+    const tariff = tariffs.find((entry) => entry?.code === tariffCode);
+    if (!tariff) throw buildDomainError('TARIFF_NOT_FOUND', 'Tarif de cotisation introuvable');
+    const amount = resolvePrice(tariff, period);
+    if (!Number.isFinite(amount) || amount <= 0) {
+      throw buildDomainError('TARIFF_UNAVAILABLE', 'Aucun montant disponible pour cette période');
+    }
+
+    const bankSettings = await resolveClubBankSettings(clubRef, transaction);
+    const lifrasId = resolveLifrasId(member, uid);
+    const { token, reservationRef } = await findAvailableReferenceToken(clubRef, payments, transaction);
+    const communication = ['+++COT', startYear, period === 'sept_dec' ? 'SEP' : 'JAN', token].join('-') + '+++';
+    const epcPayload = buildEpcQrPayload({ ...bankSettings, amount, communication });
+    const qrDataUrl = await require('qrcode').toDataURL(epcPayload, {
+      errorCorrectionLevel: 'M', margin: 2, width: 512,
+    });
+    const data = {
+      memberId: uid,
+      member_id: uid,
+      member_name_snapshot: displayName,
+      member_email_snapshot: member.email || '',
+      lifras_id_snapshot: String(lifrasId).replace(/^MID/, ''),
+      tariff_code: tariffCode,
+      tariff_label_snapshot: tariff.label,
+      tariff_id: tariff.id || tariffCode,
+      tariff_label: tariff.label,
+      seasonId,
+      season_id: seasonId,
+      season_label: season.label || String(startYear),
+      period,
+      amount,
+      reference_token: token,
+      payment_communication: communication,
+      paymentCommunication: communication,
+      ogm: communication,
+      ogm_display: communication,
+      status: 'awaiting_payment',
+      validity_from: admin.firestore.Timestamp.fromDate(new Date(Date.UTC(startYear, period === 'sept_dec' ? 8 : 0, 1, 12))),
+      validity_until: validityUntil,
+      ...bankSettings,
+      epcPayload,
+      qrDataUrl,
+      email_sending_until: emailClaimUntil,
+      created_at: now,
+      updated_at: now,
+    };
+    transaction.create(reservationRef, { payment_id: paymentRef.id });
+    transaction.create(paymentRef, data);
+    return { clubRef, member, displayName, paymentRef, season, data, emailClaimUntil, alreadyExists: false };
+  });
+}
+
+function readCaller(request) {
+  if (!request.auth?.uid) throw new HttpsError('unauthenticated', 'Authentification requise');
+  const clubId = typeof request.data?.clubId === 'string' ? request.data.clubId.trim() : '';
+  if (!clubId || clubId.includes('/')) {
+    throw new HttpsError('invalid-argument', 'clubId invalide', { code: 'INVALID_INPUT' });
+  }
+  return { clubId, uid: request.auth.uid };
+}
+
+exports.getCotisationPaymentOptions = onCall({ region: REGION }, async (request) => {
+  const { clubId, uid } = readCaller(request);
+  const db = admin.firestore();
+  try {
     const clubRef = getClubRef(db, clubId);
-    const memberRef = clubRef.collection('members').doc(uid);
-
-    try {
-      const [memberSnap, activeSeasonSnap, bankSettings] = await Promise.all([
-        memberRef.get(),
-        clubRef.collection('membership_seasons').where('is_active', '==', true).limit(1).get(),
-        resolveClubBankSettings(clubRef),
-      ]);
-
-      if (!memberSnap.exists) {
-        throw buildDomainError('MEMBER_NOT_FOUND', 'Membre introuvable');
-      }
-      if (activeSeasonSnap.empty) {
-        throw buildDomainError('SEASON_NOT_FOUND', 'Aucune saison de cotisation active');
-      }
-
-      const member = memberSnap.data();
-      const seasonDoc = activeSeasonSnap.docs[0];
-      const season = seasonDoc.data();
-      const paymentStatus = season.payment_status || 'closed';
-
-      if (paymentStatus !== 'open') {
-        throw buildDomainError(
-          'COTISATION_CLOSED',
-          season.payment_message || 'Les cotisations ne sont pas ouvertes pour le moment.',
-          { paymentStatus },
-        );
-      }
-
-      const tariffCode = member.membership_category_code || '';
-      const requestedPeriod = typeof request.data?.period === 'string' ? request.data.period.trim() : '';
-      const period = resolveRequestedPeriod(requestedPeriod, member);
-      if (!tariffCode) {
-        throw buildDomainError('MEMBERSHIP_CATEGORY_MISSING', 'Type de membre manquant');
-      }
-
-      const tariffs = Array.isArray(season.tariffs) ? season.tariffs : [];
-      const tariff = tariffs.find((entry) => entry && entry.code === tariffCode);
-      if (!tariff) {
-        throw buildDomainError('TARIFF_NOT_FOUND', 'Tarif de cotisation introuvable', { tariffCode });
-      }
-
-      const amount = resolvePrice(tariff, period);
-      if (typeof amount !== 'number' || !Number.isFinite(amount) || amount <= 0) {
-        throw buildDomainError('TARIFF_UNAVAILABLE', 'Aucun montant disponible pour cette période', {
-          tariffCode,
-          period,
-        });
-      }
-
-      const validityUntil = resolveValidityUntil(Number(season.start_year), period);
-      const paymentId = `${uid}_${seasonDoc.id}_${period}`.replace(/[^a-zA-Z0-9_-]/g, '_');
-      const paymentRef = clubRef.collection('cotisation_payments').doc(paymentId);
-      const existingPaymentSnap = await paymentRef.get();
-
-      if (existingPaymentSnap.exists && ['awaiting_payment', 'paid'].includes(existingPaymentSnap.get('status'))) {
-        const data = existingPaymentSnap.data();
-        let emailSentAt = data.email_sent_at || null;
-        if (
-          data.status === 'awaiting_payment' &&
-          (request.data?.resendEmail === true || !data.email_sent_at)
-        ) {
-          const { displayName } = resolveMemberName(member);
-          emailSentAt = await sendCotisationPaymentEmail({
-            clubRef,
-            clubId,
-            member,
-            displayName,
-            paymentRef,
-            season,
-            period,
-            tariff: {
-              label: data.tariff_label_snapshot || data.tariff_label || tariff.label,
-            },
-            amount: data.amount,
-            communication: data.payment_communication,
-            bankSettings: {
-              iban: data.iban || bankSettings.iban,
-              beneficiary: data.beneficiary || bankSettings.beneficiary,
-            },
-            qrDataUrl: data.qrDataUrl,
-          });
-        }
-        return {
-          paymentId: existingPaymentSnap.id,
-          status: data.status,
-          alreadyExists: true,
-          orderNumber: data.payment_communication,
-          paymentCommunication: data.payment_communication,
-          amount: data.amount,
-          iban: data.iban,
-          beneficiary: data.beneficiary,
-          epcPayload: data.epcPayload,
-          qrDataUrl: data.qrDataUrl,
-          validityUntil: data.validity_until?.toDate?.()?.toISOString?.() || null,
-          emailSentAt: emailSentAt?.toDate?.()?.toISOString?.() || null,
-        };
-      }
-
-      const { first, last, displayName } = resolveMemberName(member);
-      const lifrasId = resolveLifrasId(member, uid);
-      const communication = buildCommunication({
-        year: season.start_year,
-        firstName: first,
-        lastName: last,
-        lifrasId,
-      });
-      const accountingCode = await resolveAccountingCode(clubRef, tariffCode);
-      const now = admin.firestore.Timestamp.now();
-      const epcPayload = buildEpcQrPayload({
-        iban: bankSettings.iban,
-        beneficiary: bankSettings.beneficiary,
-        amount,
-        communication,
-      });
-      const QRCode = require('qrcode');
-      const qrDataUrl = await QRCode.toDataURL(epcPayload, {
-        errorCorrectionLevel: 'M',
-        margin: 2,
-        width: 512,
-      });
-
-      await paymentRef.set({
-        memberId: uid,
-        member_id: uid,
-        member_name_snapshot: displayName,
-        member_email_snapshot: member.email || '',
-        lifras_id_snapshot: String(lifrasId).replace(/^MID/, ''),
-        tariff_code: tariff.code,
-        tariff_label_snapshot: tariff.label,
-        tariff_id: tariff.id || tariff.code,
-        tariff_label: tariff.label,
-        seasonId: seasonDoc.id,
-        season_id: seasonDoc.id,
-        season_label: season.label || String(season.start_year),
-        period,
-        amount,
-        payment_communication: communication,
-        paymentCommunication: communication,
-        accounting_code: accountingCode,
-        ogm: communication,
-        ogm_display: communication,
-        status: 'awaiting_payment',
-        validity_from: admin.firestore.Timestamp.fromDate(new Date(Date.UTC(Number(season.start_year), 0, 1, 12, 0, 0))),
-        validity_until: validityUntil,
-        iban: bankSettings.iban,
-        beneficiary: bankSettings.beneficiary,
-        epcPayload,
-        qrDataUrl,
-        created_at: now,
-        updated_at: now,
-      });
-
-      const emailSentAt = await sendCotisationPaymentEmail({
-        clubRef,
-        clubId,
-        member,
-        displayName,
-        paymentRef,
-        season,
-        period,
-        tariff,
-        amount,
-        communication,
-        bankSettings,
-        qrDataUrl,
-      });
-
+    return await db.runTransaction(async (transaction) => {
+      const { member, startYear, period, periodReason, seasonId } = await readPaymentContext(clubRef, uid, transaction);
+      const payments = await readSeasonPayments(clubRef.collection('cotisation_payments'), uid, seasonId, transaction);
+      const pending = payments.filter((payment) => payment.get('status') === 'awaiting_payment');
       return {
-        paymentId: paymentRef.id,
-        status: 'awaiting_payment',
-        alreadyExists: false,
-        orderNumber: communication,
-        paymentCommunication: communication,
-        amount,
-        iban: bankSettings.iban,
-        beneficiary: bankSettings.beneficiary,
-        epcPayload,
-        qrDataUrl,
-        validityUntil: validityUntil.toDate().toISOString(),
-        emailSentAt: emailSentAt.toDate().toISOString(),
+        period,
+        periodReason,
+        seasonId,
+        alreadyCovered: isAlreadyCovered(member, resolveValidityUntil(startYear, period), payments),
+        hasPendingConflict: pendingConflict(pending, period),
       };
+    }, { readOnly: true });
+  } catch (error) {
+    throw mapErrorToHttps(error, HttpsError);
+  }
+});
+
+exports.createCotisationPayment = onCall(
+  { region: REGION, memory: '256MiB', timeoutSeconds: 60, maxInstances: 10 },
+  async (request) => {
+    const { clubId, uid } = readCaller(request);
+    try {
+      const db = admin.firestore();
+      const prepared = await preparePayment(db, clubId, uid, request.data);
+      if (prepared.response) {
+        if (prepared.response.status === 'already_covered' && !request.data?.seasonId) {
+          throw buildDomainError('COTISATION_ALREADY_VALID', 'Votre cotisation couvre déjà cette saison.');
+        }
+        return prepared.response;
+      }
+      const { clubRef, member, displayName, paymentRef, season, data, emailClaimUntil, alreadyExists } = prepared;
+      const emailSentAt = await sendCotisationPaymentEmail({
+        clubRef, clubId, member, displayName, paymentRef, season,
+        period: data.period,
+        tariff: { label: data.tariff_label_snapshot || data.tariff_label },
+        amount: data.amount,
+        communication: data.payment_communication,
+        bankSettings: { iban: data.iban, beneficiary: data.beneficiary },
+        qrDataUrl: data.qrDataUrl,
+        authorizeDelivery: () => authorizeEmailHandoff(db, paymentRef, emailClaimUntil),
+      });
+      if (!emailSentAt) {
+        if (!request.data?.seasonId) {
+          throw buildDomainError('COTISATION_ALREADY_VALID', 'Votre cotisation couvre déjà cette saison.');
+        }
+        return { status: 'already_covered', emailDelivery: 'not_sent', period: data.period };
+      }
+      return paymentResponse(paymentRef.id, { ...data, email_sent_at: emailSentAt }, alreadyExists, 'sent');
     } catch (error) {
       throw mapErrorToHttps(error, HttpsError);
     }

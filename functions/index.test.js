@@ -26,6 +26,7 @@ const deployedFunctions = [
   'eventPaymentReminder',
   'expireBoutiqueOrders',
   'getBoutiqueOrderPayment',
+  'getCotisationPaymentOptions',
   'getMaterialLoanPaymentQr',
   'getMedicalCertificateUrl',
   'joinEventWaitlist',

@@ -296,7 +296,7 @@ exportFunctions(() => require('./src/boutique/expireOrders'), 'expireBoutiqueOrd
 
 exportFunctions(() => require('./src/boutique/setGlobalAccess'), 'setBoutiqueGlobalAccess');
 
-exportFunctions(() => require('./src/cotisations/createPayment'), 'createCotisationPayment');
+exportFunctions(() => require('./src/cotisations/createPayment'), 'createCotisationPayment', 'getCotisationPaymentOptions');
 
 // =============================================================================
 // CARNET DE FORMATION — Phase 1 (Gen2)
