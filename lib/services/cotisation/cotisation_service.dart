@@ -3,6 +3,12 @@ import 'package:cloud_functions/cloud_functions.dart';
 
 import '../../models/cotisation/cotisation_models.dart';
 
+typedef CotisationPaymentOptions = ({
+  String period,
+  bool alreadyCovered,
+  bool hasPendingConflict,
+});
+
 class CotisationService {
   final FirebaseFirestore _firestore;
   final FirebaseFunctions _functions;
@@ -46,36 +52,40 @@ class CotisationService {
     });
   }
 
-  Future<CotisationPayment> createPayment(
+  Future<CotisationPaymentOptions> getPaymentOptions(
+      String clubId, String seasonId) async {
+    final result =
+        await _functions.httpsCallable('getCotisationPaymentOptions').call({
+      'clubId': clubId,
+    });
+    final data = Map<String, dynamic>.from(result.data as Map);
+    final period = data['period'];
+    if (data['seasonId'] != seasonId ||
+        (period != 'jan_dec' && period != 'sept_dec')) {
+      throw StateError('The active cotisation period changed');
+    }
+    return (
+      period: period as String,
+      alreadyCovered: data['alreadyCovered'] == true,
+      hasPendingConflict: data['hasPendingConflict'] == true,
+    );
+  }
+
+  Future<String> createPayment(
     String clubId, {
     required String period,
+    required String seasonId,
     bool resendEmail = false,
   }) async {
     final result =
         await _functions.httpsCallable('createCotisationPayment').call({
       'clubId': clubId,
       'period': period,
+      'seasonId': seasonId,
       if (resendEmail) 'resendEmail': true,
     });
     final data = Map<String, dynamic>.from(result.data as Map);
-    return CotisationPayment(
-      id: data['paymentId']?.toString() ?? '',
-      status: data['status']?.toString() ?? 'awaiting_payment',
-      communication: data['paymentCommunication']?.toString() ?? '',
-      amount: (data['amount'] as num?)?.toDouble() ?? 0,
-      seasonLabel: '',
-      seasonId: '',
-      tariffLabel: '',
-      period: 'jan_dec',
-      epcPayload: data['epcPayload']?.toString(),
-      iban: data['iban']?.toString(),
-      beneficiary: data['beneficiary']?.toString(),
-      validityUntil: data['validityUntil'] != null
-          ? DateTime.tryParse(data['validityUntil'].toString())
-          : null,
-      emailSentAt: data['emailSentAt'] != null
-          ? DateTime.tryParse(data['emailSentAt'].toString())
-          : null,
-    );
+    if (data['status'] == 'already_covered') return 'already_covered';
+    return data['emailDelivery']?.toString() ?? 'not_sent';
   }
 }

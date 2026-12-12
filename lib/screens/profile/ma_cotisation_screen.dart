@@ -30,7 +30,8 @@ class _MaCotisationScreenState extends State<MaCotisationScreen> {
   final CotisationService _service = CotisationService();
   final ProfileService _profileService = ProfileService();
   bool _creating = false;
-  String? _selectedPeriod;
+  (String, String)? _paymentOptionsKey;
+  Future<CotisationPaymentOptions>? _paymentOptions;
 
   @override
   Widget build(BuildContext context) {
@@ -46,9 +47,7 @@ class _MaCotisationScreenState extends State<MaCotisationScreen> {
       body: OceanGradientBackground(
         creatures: CreatureSet.bubbles,
         child: SafeArea(
-          child: widget.profile == null
-              ? _buildProfileLoader()
-              : _buildWithProfile(widget.profile!),
+          child: _buildProfileLoader(),
         ),
       ),
     );
@@ -67,13 +66,15 @@ class _MaCotisationScreenState extends State<MaCotisationScreen> {
       stream:
           _profileService.watchProfile(FirebaseConfig.defaultClubId, userId),
       builder: (context, snapshot) {
-        if (snapshot.connectionState == ConnectionState.waiting) {
+        if (snapshot.connectionState == ConnectionState.waiting &&
+            widget.profile == null) {
           return const Center(
             child: CircularProgressIndicator(color: Colors.white),
           );
         }
 
-        final profile = snapshot.data;
+        final profile = snapshot.data ??
+            (widget.profile?.id == userId ? widget.profile : null);
         if (profile == null) {
           return const _CenteredNotice(
             title: 'Profil indisponible',
@@ -119,10 +120,45 @@ class _MaCotisationScreenState extends State<MaCotisationScreen> {
                           payment.status == 'paid'),
                 )
                 .toList();
-            final activePayment =
-                activePayments.isEmpty ? null : activePayments.first;
-
-            return _buildContent(profile, season, activePayment);
+            if (paymentSnapshot.hasError) {
+              return const _CenteredNotice(
+                title: 'Paiements indisponibles',
+                message:
+                    'Impossible de vérifier vos paiements. Réessayez plus tard.',
+              );
+            }
+            if (paymentSnapshot.connectionState == ConnectionState.waiting) {
+              return const Center(
+                child: CircularProgressIndicator(color: Colors.white),
+              );
+            }
+            final optionsKey = (profile.id, season.id);
+            if (_paymentOptionsKey != optionsKey) {
+              _paymentOptionsKey = optionsKey;
+              _paymentOptions = _service.getPaymentOptions(
+                FirebaseConfig.defaultClubId,
+                season.id,
+              );
+            }
+            return FutureBuilder<CotisationPaymentOptions>(
+              future: _paymentOptions,
+              builder: (context, periodSnapshot) {
+                if (periodSnapshot.connectionState == ConnectionState.waiting) {
+                  return const Center(
+                    child: CircularProgressIndicator(color: Colors.white),
+                  );
+                }
+                final options = periodSnapshot.data;
+                if (options == null) {
+                  return const _CenteredNotice(
+                    title: 'Période indisponible',
+                    message:
+                        'Impossible de vérifier votre période. Ouvrez à nouveau cet écran.',
+                  );
+                }
+                return _buildContent(profile, season, activePayments, options);
+              },
+            );
           },
         );
       },
@@ -132,8 +168,10 @@ class _MaCotisationScreenState extends State<MaCotisationScreen> {
   Widget _buildContent(
     MemberProfile profile,
     MembershipSeason season,
-    CotisationPayment? payment,
+    List<CotisationPayment> payments,
+    CotisationPaymentOptions options,
   ) {
+    final period = options.period;
     final formatter = NumberFormat.currency(
       locale: 'fr_BE',
       symbol: '€',
@@ -143,30 +181,40 @@ class _MaCotisationScreenState extends State<MaCotisationScreen> {
       (entry) => entry.code == profile.membershipCategoryCode,
       orElse: () => const MembershipTariff(id: '', code: '', label: ''),
     );
-    final availablePeriods = _availablePeriods(tariff);
-    final period =
-        _selectedPeriod != null && availablePeriods.contains(_selectedPeriod)
-            ? _selectedPeriod!
-            : _defaultPeriod(profile, availablePeriods);
-    final price = period == null ? null : tariff.priceForPeriod(period);
-    final targetValidity =
-        period == null ? null : _targetValidityUntil(season, period);
-    final alreadyCovered = profile.cotisationValidite != null &&
-        targetValidity != null &&
-        !_dateOnly(profile.cotisationValidite!).isBefore(
-          _dateOnly(targetValidity),
-        );
-    final visiblePayment = alreadyCovered ? null : payment;
+    final targetValidity = _targetValidityUntil(season, period);
+    final selectedPayments =
+        payments.where((payment) => payment.period == period);
+    final paidForPeriod =
+        selectedPayments.any((payment) => payment.status == 'paid');
+    final seasonPaid = payments.any((payment) => payment.status == 'paid');
+    final alreadyCovered = options.alreadyCovered ||
+        seasonPaid ||
+        (profile.cotisationValidite != null &&
+            !_dateOnly(profile.cotisationValidite!).isBefore(
+              _dateOnly(targetValidity),
+            ));
+    final pending = selectedPayments
+        .where((payment) => payment.status == 'awaiting_payment');
+    final hasPendingConflict = options.hasPendingConflict ||
+        pending.length > 1 ||
+        payments.any((payment) =>
+            payment.status == 'awaiting_payment' && payment.period != period);
+    final visiblePayment =
+        alreadyCovered || hasPendingConflict || pending.isEmpty
+            ? null
+            : pending.first;
+    final price = visiblePayment?.amount ?? tariff.priceForPeriod(period);
     final isOpen = season.paymentStatus == 'open';
-    final tariffReady = isOpen &&
-        tariff.code.isNotEmpty &&
-        period != null &&
-        price != null &&
-        price > 0;
+    final tariffReady =
+        isOpen && tariff.code.isNotEmpty && price != null && price > 0;
     final canSendPaymentEmail =
         tariffReady && visiblePayment?.status == 'awaiting_payment';
-    final canCreatePayment = tariffReady && !canSendPaymentEmail;
-    final paymentButtonEnabled = !_creating && tariffReady;
+    final canCreatePayment = tariffReady &&
+        !alreadyCovered &&
+        !hasPendingConflict &&
+        !canSendPaymentEmail;
+    final showPaymentButton =
+        tariffReady && !alreadyCovered && !hasPendingConflict;
     final paymentButtonLabel = _creating
         ? 'Envoi...'
         : canSendPaymentEmail
@@ -204,18 +252,7 @@ class _MaCotisationScreenState extends State<MaCotisationScreen> {
                 ),
                 const SizedBox(height: 18),
                 _InfoLine(label: 'Type de membre', value: tariff.label),
-                if (availablePeriods.length > 1)
-                  _PeriodChooser(
-                    selectedPeriod: period,
-                    periods: availablePeriods,
-                    formatter: formatter,
-                    tariff: tariff,
-                    onSelected: (value) {
-                      setState(() => _selectedPeriod = value);
-                    },
-                  )
-                else
-                  _InfoLine(label: 'Période', value: _periodLabel(period)),
+                _InfoLine(label: 'Période', value: _periodLabel(period)),
                 if (profile.cotisationValidite != null)
                   _InfoLine(
                     label: 'Cotisation actuelle',
@@ -240,11 +277,13 @@ class _MaCotisationScreenState extends State<MaCotisationScreen> {
                   ),
                 const SizedBox(height: 18),
                 if (alreadyCovered) ...[
-                  const _StatusBox(
-                    color: Color(0xFFE8F5E9),
-                    textColor: Color(0xFF1B5E20),
+                  _StatusBox(
+                    color: const Color(0xFFE8F5E9),
+                    textColor: const Color(0xFF1B5E20),
                     icon: Icons.check_circle_outline,
-                    title: 'Paiement pas nécessaire',
+                    title: paidForPeriod
+                        ? 'Cotisation payée'
+                        : 'Paiement pas nécessaire',
                     text:
                         'Votre cotisation actuelle couvre déjà cette période. '
                         'Le renouvellement sera utile en janvier du prochain exercice.',
@@ -268,21 +307,21 @@ class _MaCotisationScreenState extends State<MaCotisationScreen> {
                     title: 'Cotisations fermées',
                     text: _closedPaymentMessage(season),
                   )
+                else if (hasPendingConflict && !alreadyCovered)
+                  const _StatusBox(
+                    color: Color(0xFFFFF3E0),
+                    textColor: Color(0xFFE65100),
+                    icon: Icons.warning_amber_outlined,
+                    title: 'Cotisation à vérifier',
+                    text:
+                        'Contactez le club au sujet de votre demande de paiement.',
+                  )
                 else if (tariff.code.isEmpty)
                   const _StatusBox(
                     color: Color(0xFFFFEBEE),
                     textColor: Color(0xFFB71C1C),
                     icon: Icons.error_outline,
                     text: 'Votre type de membre n’est pas configuré.',
-                  )
-                else if (period == null)
-                  const _StatusBox(
-                    color: Color(0xFFFFF3E0),
-                    textColor: Color(0xFFE65100),
-                    icon: Icons.event_note_outlined,
-                    title: 'Période à définir',
-                    text:
-                        'Votre période de cotisation doit être configurée par le club avant de créer le paiement.',
                   )
                 else if (price == null || price <= 0)
                   const _StatusBox(
@@ -291,17 +330,9 @@ class _MaCotisationScreenState extends State<MaCotisationScreen> {
                     icon: Icons.error_outline,
                     text: 'Aucun montant n’est disponible pour votre période.',
                   )
-                else if (visiblePayment?.status == 'paid')
-                  const _StatusBox(
-                    color: Color(0xFFE8F5E9),
-                    textColor: Color(0xFF1B5E20),
-                    icon: Icons.check_circle_outline,
-                    title: 'Cotisation payée',
-                    text: 'Votre cotisation est payée.',
-                  )
                 else if (visiblePayment != null)
                   _PaymentQr(payment: visiblePayment, formatter: formatter),
-                ...[
+                if (showPaymentButton) ...[
                   const SizedBox(height: 8),
                   SizedBox(
                     width: double.infinity,
@@ -315,9 +346,10 @@ class _MaCotisationScreenState extends State<MaCotisationScreen> {
                           borderRadius: BorderRadius.circular(14),
                         ),
                       ),
-                      onPressed: paymentButtonEnabled
+                      onPressed: !_creating
                           ? () => _createPayment(
                                 period,
+                                season.id,
                                 resendEmail: canSendPaymentEmail,
                               )
                           : null,
@@ -349,18 +381,30 @@ class _MaCotisationScreenState extends State<MaCotisationScreen> {
   }
 
   Future<void> _createPayment(
-    String period, {
+    String period,
+    String seasonId, {
     bool resendEmail = false,
   }) async {
     setState(() => _creating = true);
     try {
-      await _service.createPayment(FirebaseConfig.defaultClubId,
-          period: period, resendEmail: resendEmail);
+      final delivery = await _service.createPayment(
+        FirebaseConfig.defaultClubId,
+        period: period,
+        seasonId: seasonId,
+        resendEmail: resendEmail,
+      );
       if (!mounted) return;
+      if (delivery == 'already_covered') {
+        setState(() => _paymentOptionsKey = null);
+      }
+      final message = switch (delivery) {
+        'sent' => 'Email de paiement envoyé',
+        'already_covered' => 'Aucun paiement nécessaire pour cette saison.',
+        'sending' => 'Envoi de l’email en cours.',
+        _ => 'Les informations de paiement sont déjà disponibles.',
+      };
       ScaffoldMessenger.of(context).showSnackBar(
-        const SnackBar(
-          content: Text('Email de paiement envoyé'),
-        ),
+        SnackBar(content: Text(message)),
       );
     } catch (error) {
       if (!mounted) return;
@@ -387,30 +431,10 @@ class _MaCotisationScreenState extends State<MaCotisationScreen> {
     return 'Impossible de créer le paiement pour le moment. Réessayez plus tard ou contactez le club.';
   }
 
-  String _periodLabel(String? period) {
-    if (period == null) return 'À définir par le club';
+  String _periodLabel(String period) {
     return period == 'sept_dec'
         ? 'Nouveau membre · Sept → Déc année suivante'
         : 'Jan → Déc';
-  }
-
-  String? _defaultPeriod(MemberProfile profile, List<String> availablePeriods) {
-    if (profile.membershipPeriod == 'sept_dec' ||
-        profile.membershipPeriod == 'jan_dec') {
-      if (availablePeriods.contains(profile.membershipPeriod)) {
-        return profile.membershipPeriod!;
-      }
-    }
-    if (availablePeriods.contains('jan_dec')) return 'jan_dec';
-    if (availablePeriods.contains('sept_dec')) return 'sept_dec';
-    return null;
-  }
-
-  List<String> _availablePeriods(MembershipTariff tariff) {
-    return [
-      if (tariff.priceJanDec != null) 'jan_dec',
-      if (tariff.priceSeptDec != null) 'sept_dec',
-    ];
   }
 
   DateTime _targetValidityUntil(MembershipSeason season, String period) {
@@ -453,13 +477,16 @@ class _PaymentQr extends StatelessWidget {
     return Column(
       crossAxisAlignment: CrossAxisAlignment.center,
       children: [
-        const _StatusBox(
-          color: Color(0xFFE3F2FD),
+        _StatusBox(
+          color: const Color(0xFFE3F2FD),
           textColor: AppColors.donkerblauw,
           icon: Icons.mark_email_read_outlined,
-          title: 'Email envoyé',
-          text:
-              'Le QR code de paiement est envoyé par email. Ouvrez ce mail sur ordinateur et scannez le QR avec votre application bancaire.',
+          title: payment.emailSentAt == null
+              ? 'Paiement en attente'
+              : 'Email envoyé',
+          text: payment.emailSentAt == null
+              ? 'Vous pouvez demander l’email de paiement ou utiliser les coordonnées ci-dessous.'
+              : 'Ouvrez l’email sur ordinateur et scannez le QR avec votre application bancaire.',
         ),
         const SizedBox(height: 14),
         _InfoLine(
@@ -519,105 +546,6 @@ class _InfoLine extends StatelessWidget {
         ],
       ),
     );
-  }
-}
-
-class _PeriodChooser extends StatelessWidget {
-  final String? selectedPeriod;
-  final List<String> periods;
-  final NumberFormat formatter;
-  final MembershipTariff tariff;
-  final ValueChanged<String> onSelected;
-
-  const _PeriodChooser({
-    required this.selectedPeriod,
-    required this.periods,
-    required this.formatter,
-    required this.tariff,
-    required this.onSelected,
-  });
-
-  @override
-  Widget build(BuildContext context) {
-    return Padding(
-      padding: const EdgeInsets.only(bottom: 12),
-      child: Column(
-        crossAxisAlignment: CrossAxisAlignment.start,
-        children: [
-          Text(
-            'Type de cotisation',
-            style: TextStyle(
-              color: Colors.grey.shade700,
-              fontWeight: FontWeight.w700,
-            ),
-          ),
-          const SizedBox(height: 8),
-          ...periods.map((period) {
-            final selected = selectedPeriod == period;
-            final price = tariff.priceForPeriod(period);
-            return Padding(
-              padding: const EdgeInsets.only(bottom: 8),
-              child: InkWell(
-                onTap: () => onSelected(period),
-                borderRadius: BorderRadius.circular(12),
-                child: Container(
-                  width: double.infinity,
-                  padding: const EdgeInsets.symmetric(
-                    horizontal: 12,
-                    vertical: 10,
-                  ),
-                  decoration: BoxDecoration(
-                    color: selected
-                        ? AppColors.middenblauw.withValues(alpha: 0.12)
-                        : AppColors.surfaceGrey,
-                    borderRadius: BorderRadius.circular(12),
-                    border: Border.all(
-                      color: selected
-                          ? AppColors.middenblauw
-                          : Colors.grey.shade300,
-                    ),
-                  ),
-                  child: Row(
-                    children: [
-                      Icon(
-                        selected
-                            ? Icons.radio_button_checked
-                            : Icons.radio_button_unchecked,
-                        color: AppColors.middenblauw,
-                      ),
-                      const SizedBox(width: 10),
-                      Expanded(
-                        child: Text(
-                          _periodLabel(period),
-                          style: const TextStyle(
-                            color: AppColors.donkerblauw,
-                            fontWeight: FontWeight.w800,
-                          ),
-                        ),
-                      ),
-                      if (price != null)
-                        Text(
-                          formatter.format(price),
-                          style: const TextStyle(
-                            color: AppColors.oranje,
-                            fontWeight: FontWeight.w900,
-                          ),
-                        ),
-                    ],
-                  ),
-                ),
-              ),
-            );
-          }),
-        ],
-      ),
-    );
-  }
-
-  String _periodLabel(String period) {
-    return period == 'sept_dec'
-        ? 'Nouveau membre · Sept → Déc année suivante'
-        : 'Jan → Déc';
   }
 }
 
