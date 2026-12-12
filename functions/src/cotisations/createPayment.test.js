@@ -1,3 +1,4 @@
+const crypto = require('node:crypto');
 const { Timestamp } = require('firebase-admin/firestore');
 
 jest.mock('firebase-admin', () => ({ firestore: jest.fn() }));
@@ -51,6 +52,7 @@ function fixture(options = {}) {
       // Serialize commits so both calls race for the same committed claim
       // while the first caller is still in the external mail provider.
       const committed = lastTransaction.then(async () => {
+        options.beforeTransaction?.(documents);
         const writes = [];
         const result = await work({
           get: (ref) => ref.get(),
@@ -107,6 +109,7 @@ function request(data = {}, uid = 'one') {
 }
 
 beforeEach(() => {
+  jest.restoreAllMocks();
   jest.clearAllMocks();
   sendEmailWithConfig.mockResolvedValue({ provider: 'resend', messageId: 'mail-one' });
 });
@@ -180,8 +183,65 @@ test('two people with the same names and LIFRAS ID get different references', as
   fixture();
   const first = await createCotisationPayment.run(request({ period: 'jan_dec' }, 'one'));
   const second = await createCotisationPayment.run(request({ period: 'jan_dec' }, 'two'));
-  expect(first.paymentCommunication).toMatch(/^\+\+\+COT-2026-JAN-[A-F0-9]{64}\+\+\+$/);
+  expect(first.paymentCommunication).toMatch(/^\+\+\+COT-2026-JAN-[A-HJKMNP-Z2-9]{10}\+\+\+$/);
   expect(first.paymentCommunication).not.toBe(second.paymentCommunication);
+});
+
+test('a reservation and a historical payment token both cause collision retries', async () => {
+  const occupied = root + '/cotisation_reference_tokens/' + 'A'.repeat(10);
+  const old = paymentPath('previous-payment');
+  const state = fixture({ documents: {
+    [occupied]: { payment_id: 'another-payment' },
+    [old]: { memberId: 'old-user', seasonId: 'old-season', reference_token: 'B'.repeat(10) },
+  } });
+  const randomInt = jest.spyOn(crypto, 'randomInt');
+  for (let index = 0; index < 30; index += 1) {
+    randomInt.mockReturnValueOnce(Math.floor(index / 10));
+  }
+
+  const result = await createCotisationPayment.run(request({ period: 'jan_dec' }));
+  const issued = state.documents.get(paymentPath(result.paymentId));
+  expect(issued.reference_token).toBe('C'.repeat(10));
+  expect(state.documents.get(occupied).payment_id).toBe('another-payment');
+  expect(state.documents.get(root + '/cotisation_reference_tokens/' + issued.reference_token))
+    .toEqual({ payment_id: result.paymentId });
+});
+
+test('settling between creation and email handoff prevents provider invocation', async () => {
+  let transactions = 0;
+  const state = fixture({ beforeTransaction(documents) {
+    transactions += 1;
+    if (transactions !== 2) return;
+    const path = [...documents.keys()].find((key) => key.startsWith(paymentPath('')));
+    documents.set(path, { ...documents.get(path), status: 'paid' });
+  } });
+  await expect(createCotisationPayment.run(request({ period: 'jan_dec' })))
+    .resolves.toMatchObject({ status: 'already_covered', emailDelivery: 'not_sent' });
+  expect(state.getPayments()).toHaveLength(1);
+  expect(sendEmailWithConfig).not.toHaveBeenCalled();
+});
+
+test('explicit standard is respected and explicit extended cannot bypass eligibility', async () => {
+  fixture({ member: { date_adhesion: '2026-09-10', membership_period: 'jan_dec' } });
+  await expect(getCotisationPaymentOptions.run(request()))
+    .resolves.toMatchObject({ period: 'jan_dec', periodReason: 'assigned_standard' });
+
+  fixture({ member: { date_adhesion: '2026-08-31', membership_period: 'sept_dec' } });
+  await expect(getCotisationPaymentOptions.run(request()))
+    .resolves.toMatchObject({ period: 'jan_dec', periodReason: 'assigned_extended_not_eligible' });
+});
+
+test('a legacy pending obligation keeps its existing reference and document ID', async () => {
+  fixture({ documents: {
+    [paymentPath('old')]: {
+      memberId: 'one', seasonId, period: 'jan_dec', status: 'awaiting_payment',
+      payment_communication: '+++COT-2026-JAN-AND-ID123+++',
+      amount: 171, iban: 'BE00000000000000', beneficiary: 'Fixture',
+      qrDataUrl: 'data:image/png;base64,fixture',
+    },
+  } });
+  await expect(createCotisationPayment.run(request({ period: 'jan_dec' })))
+    .resolves.toMatchObject({ paymentId: 'old', paymentCommunication: '+++COT-2026-JAN-AND-ID123+++' });
 });
 
 test('a pending request for a different period stops a second obligation', async () => {

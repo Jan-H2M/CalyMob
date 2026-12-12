@@ -1,9 +1,4 @@
 {
-  "git": {
-    "deploymentEnabled": {
-      "fix/cal-17-cotisation-payment": false
-    }
-  },
   "buildCommand": "npm install && npm run build",
   "outputDirectory": "dist",
   "installCommand": "npm install",
