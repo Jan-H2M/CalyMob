@@ -49,9 +49,21 @@ try {
     ['thread-colors',['MOB-052 · Couleurs FICTIVES','Personnaliser le polo FICTIF']],
     ['medical-expiry',['AV-MED-001 · Aucun certificat réel','expire bientôt']],
     ['loan-liability',['AV-LOAN-001 · Membre et matériel FICTIFS','Ouvrir la vraie demande FICTIVE']],
+    ['wiki-evenement-detail',["S'inscrire"]],
+    ['wiki-inscription-confirmation',["Confirmer l'inscription"]],
+    ['wiki-paiement-choix',['Inscription réussie !','Montant à payer : 18.00 €',
+      'Virement dans mon app bancaire','Afficher le QR de paiement',
+      'Recevoir le QR par email','Payer sur place']],
+    ['wiki-paiement-virement',['Copier l’IBAN','Copier le montant','Copier la communication']],
+    ['wiki-inscription-statut',['QR code envoyé par email','Annuler']],
+    ['wiki-evenements-liste',['Entraînement piscine','Plongée à La Gombe']],
   ]) {
+    const wiki = scenario.startsWith('wiki-');
+    const capture = {viewport:{width:390,height:844},deviceScaleFactor:3,
+      isMobile:true,hasTouch:true,locale:'fr-BE',timezoneId:'Europe/Brussels',
+      userAgent:'Mozilla/5.0 (Linux; Android 14) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/133.0.0.0 Mobile Safari/537.36'};
     const context = await browser.newContext({serviceWorkers:'block',acceptDownloads:false,
-      viewport:{width:1100,height:900}});
+      ...(wiki ? capture : {viewport:{width:1100,height:900}})});
     const denied = [], errors = [];
     await context.route('**/*',route => {
       const u = new URL(route.request().url());
@@ -59,7 +71,19 @@ try {
       return route.continue();
     });
     const page = await context.newPage();
-    page.on('pageerror',()=>errors.push('pageerror'));
+    page.on('pageerror',error=>errors.push(error.message));
+    if (wiki) {
+      page.on('console',message => {
+        const line = message.text();
+        // CanvasKit may ask for a font for a locally rendered glyph (e.g. ’
+        // in a copy button). Count application errors, while CSP rejects
+        // the font lookup before any request can reach the network.
+        const blockedFont = line.includes('https://fonts.gstatic.com/s/') &&
+          line.includes('Content Security Policy');
+        if (message.type() === 'error' && !blockedFont) errors.push(line);
+      });
+      await page.clock.setFixedTime(new Date('2027-03-15T08:00:00Z'));
+    }
     await page.goto(`${origin}/?scenario=${scenario}`,{waitUntil:'load',timeout:15_000});
     for (const text of expected) {
       await page.waitForFunction(value => {
@@ -68,8 +92,22 @@ try {
         return labels.includes(value);
       },text,{timeout:15_000});
     }
-    if (denied.length || errors.length) throw new Error(`DEV scenario has blocked traffic/errors: ${scenario}`);
-    await page.screenshot({path:path.join(artifacts,`${scenario}.png`),fullPage:true});
+    if (wiki) {
+      if (await page.evaluate(() => {
+        const labels = Array.from(document.querySelectorAll('[aria-label]'),
+          element => element.getAttribute('aria-label'));
+        return /DEV isolé|FICTIF|Données de paiement invalides/i
+          .test([document.body.innerText,...labels].join('\n'));
+      })) {
+        throw new Error(`Unexpected lab or error text in ${scenario}`);
+      }
+      // Flutter route animations continue with a fixed Date, including the sheet.
+      await page.waitForTimeout(500);
+    }
+    if (denied.length || errors.length) {
+      throw new Error(`DEV scenario has blocked traffic/errors: ${scenario}: ${[...denied,...errors].join('; ')}`);
+    }
+    await page.screenshot({path:path.join(artifacts,`${scenario}.png`),fullPage:!wiki});
     await context.close();
     console.log(`PASS release artifact: ${scenario}`);
   }

@@ -18,8 +18,6 @@ import 'package:provider/provider.dart';
 import 'package:intl/intl.dart' hide TextDirection;
 import 'package:intl/date_symbol_data_local.dart';
 import 'package:syncfusion_flutter_core/core.dart';
-import 'package:flutter_localizations/flutter_localizations.dart';
-import 'package:syncfusion_localizations/syncfusion_localizations.dart';
 
 // Firebase options
 import 'firebase_options.dart';
@@ -82,7 +80,7 @@ import 'models/session_message.dart';
 import 'models/formation_task.dart';
 
 // Config
-import 'config/app_colors.dart';
+import 'theme/app_appearance.dart';
 import 'config/firebase_config.dart';
 import 'utils/club_role_utils.dart';
 
@@ -1264,87 +1262,10 @@ class _MyAppState extends State<MyApp> with WidgetsBindingObserver {
           },
           title: 'CalyMob',
           debugShowCheckedModeBanner: false,
-          // Localisation française pour Syncfusion Calendar
-          localizationsDelegates: const [
-            GlobalMaterialLocalizations.delegate,
-            GlobalWidgetsLocalizations.delegate,
-            GlobalCupertinoLocalizations.delegate,
-            SfGlobalLocalizations.delegate,
-          ],
-          supportedLocales: const [
-            Locale('fr', 'FR'),
-          ],
-          locale: const Locale('fr', 'FR'),
-          theme: ThemeData(
-            primarySwatch: Colors.blue,
-            useMaterial3: true,
-            colorScheme: ColorScheme.fromSeed(
-              seedColor: AppColors.middenblauw, // Thème maritime
-              brightness: Brightness.light,
-            ),
-            appBarTheme: const AppBarTheme(
-              centerTitle: false,
-              elevation: 0,
-              backgroundColor: Colors.transparent,
-              foregroundColor: Colors.white,
-              iconTheme: IconThemeData(color: Colors.white),
-            ),
-            cardTheme: CardThemeData(
-              elevation: 2,
-              shape: RoundedRectangleBorder(
-                borderRadius: BorderRadius.circular(12),
-              ),
-            ),
-            elevatedButtonTheme: ElevatedButtonThemeData(
-              style: ElevatedButton.styleFrom(
-                elevation: 0,
-                backgroundColor: AppColors.lichtblauw,
-                foregroundColor: AppColors.donkerblauw,
-                disabledBackgroundColor:
-                    AppColors.lichtblauw.withValues(alpha: 0.40),
-                disabledForegroundColor:
-                    AppColors.donkerblauw.withValues(alpha: 0.45),
-                padding:
-                    const EdgeInsets.symmetric(horizontal: 24, vertical: 12),
-                shape: RoundedRectangleBorder(
-                  borderRadius: BorderRadius.circular(12),
-                ),
-              ),
-            ),
-            filledButtonTheme: FilledButtonThemeData(
-              style: FilledButton.styleFrom(
-                elevation: 0,
-                backgroundColor: AppColors.lichtblauw,
-                foregroundColor: AppColors.donkerblauw,
-                disabledBackgroundColor:
-                    AppColors.lichtblauw.withValues(alpha: 0.40),
-                disabledForegroundColor:
-                    AppColors.donkerblauw.withValues(alpha: 0.45),
-                padding:
-                    const EdgeInsets.symmetric(horizontal: 24, vertical: 12),
-                shape: RoundedRectangleBorder(
-                  borderRadius: BorderRadius.circular(12),
-                ),
-              ),
-            ),
-            inputDecorationTheme: InputDecorationTheme(
-              filled: true,
-              fillColor: Colors.grey[50],
-              border: OutlineInputBorder(
-                borderRadius: BorderRadius.circular(12),
-                borderSide: BorderSide(color: Colors.grey[300]!),
-              ),
-              enabledBorder: OutlineInputBorder(
-                borderRadius: BorderRadius.circular(12),
-                borderSide: BorderSide(color: Colors.grey[300]!),
-              ),
-              focusedBorder: OutlineInputBorder(
-                borderRadius: BorderRadius.circular(12),
-                borderSide:
-                    const BorderSide(color: AppColors.middenblauw, width: 2),
-              ),
-            ),
-          ),
+          localizationsDelegates: calyMobLocalizations,
+          supportedLocales: const [calyMobLocale],
+          locale: calyMobLocale,
+          theme: calyMobTheme,
           home: const LoginScreen(),
         ),
       ),

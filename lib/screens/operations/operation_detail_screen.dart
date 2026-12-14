@@ -70,6 +70,15 @@ class OperationDetailScreen extends StatefulWidget {
   @visibleForTesting
   final bool loadAuxiliaryProfileData;
 
+  @visibleForTesting
+  final LifrasService? lifrasService;
+
+  @visibleForTesting
+  final DiveLocationService? diveLocationService;
+
+  @visibleForTesting
+  final bool loadParticipantDirectory;
+
   const OperationDetailScreen({
     Key? key,
     required this.operationId,
@@ -78,6 +87,9 @@ class OperationDetailScreen extends StatefulWidget {
     this.operationService,
     this.profileService,
     this.loadAuxiliaryProfileData = true,
+    this.lifrasService,
+    this.diveLocationService,
+    this.loadParticipantDirectory = true,
   }) : super(key: key);
 
   @override
@@ -87,8 +99,8 @@ class OperationDetailScreen extends StatefulWidget {
 class _OperationDetailScreenState extends State<OperationDetailScreen>
     with WidgetsBindingObserver {
   late final ProfileService _profileService;
-  final LifrasService _lifrasService = LifrasService();
-  final DiveLocationService _diveLocationService = DiveLocationService();
+  late final LifrasService _lifrasService;
+  late final DiveLocationService _diveLocationService;
   late final OperationService _operationService;
   late final MemberObservationService _observationService;
 
@@ -298,6 +310,8 @@ class _OperationDetailScreenState extends State<OperationDetailScreen>
   @override
   void initState() {
     super.initState();
+    _lifrasService = widget.lifrasService ?? LifrasService();
+    _diveLocationService = widget.diveLocationService ?? DiveLocationService();
     _operationService = widget.operationService ?? OperationService();
     _profileService = widget.profileService ?? ProfileService();
     _observationService =
@@ -3126,7 +3140,8 @@ class _OperationDetailScreenState extends State<OperationDetailScreen>
           p.membreId.isNotEmpty &&
           !_memberInfoCache.containsKey(p.membreId),
     );
-    if (participants.isNotEmpty &&
+    if (widget.loadParticipantDirectory &&
+        participants.isNotEmpty &&
         (_memberInfoLoadedForOperation != widget.operationId ||
             hasMissingMemberInfo) &&
         !_memberInfoLoading) {
