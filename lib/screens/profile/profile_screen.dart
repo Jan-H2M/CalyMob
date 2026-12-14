@@ -24,6 +24,7 @@ import 'medical_certification_screen.dart';
 import 'ma_cotisation_screen.dart';
 import 'mes_informations_screen.dart';
 import 'settings_screen.dart';
+import 'user_guide_link.dart';
 
 class ProfileScreen extends StatefulWidget {
   const ProfileScreen({super.key});
@@ -301,13 +302,9 @@ class _ProfileScreenState extends State<ProfileScreen> {
                     const _SectionHeader(label: 'Aide et suggestions'),
                     const SizedBox(height: 8),
                     _whiteCard(
-                      child: _TileRow(
-                        icon: Icons.chat_bubble_outline,
-                        iconBg: Colors.orange.shade50,
-                        iconColor: AppColors.oranje,
-                        title: 'Remarque ou amélioration',
-                        subtitle: 'Signaler un problème ou proposer une idée',
-                        onTap: _startFeedbackMode,
+                      child: ProfileHelpRows(
+                        onOpenGuide: () => openUserGuide(context),
+                        onFeedback: _startFeedbackMode,
                       ),
                     ),
                   ],
@@ -337,8 +334,7 @@ class _ProfileScreenState extends State<ProfileScreen> {
     );
   }
 
-  Widget _divider() =>
-      Divider(height: 1, color: Colors.grey.shade200, indent: 60);
+  Widget _divider() => _tileDivider();
 
   String? _identityPreview(MemberProfile profile) {
     if (profile.phoneNumber != null && profile.phoneNumber!.isNotEmpty) {
@@ -514,9 +510,50 @@ class ProfileIdentityHeader extends StatelessWidget {
   }
 }
 
+/// Rows of the « Aide et suggestions » card: the user guide first, then the
+/// feedback entry.
+class ProfileHelpRows extends StatelessWidget {
+  final VoidCallback onOpenGuide;
+  final VoidCallback onFeedback;
+
+  const ProfileHelpRows({
+    super.key,
+    required this.onOpenGuide,
+    required this.onFeedback,
+  });
+
+  @override
+  Widget build(BuildContext context) {
+    return Column(
+      children: [
+        _TileRow(
+          icon: Icons.menu_book_outlined,
+          iconBg: Colors.blue.shade50,
+          iconColor: AppColors.middenblauw,
+          title: "Guide d'utilisation",
+          subtitle: "Mode d'emploi illustré de l'application",
+          onTap: onOpenGuide,
+        ),
+        _tileDivider(),
+        _TileRow(
+          icon: Icons.chat_bubble_outline,
+          iconBg: Colors.orange.shade50,
+          iconColor: AppColors.oranje,
+          title: 'Remarque ou amélioration',
+          subtitle: 'Signaler un problème ou proposer une idée',
+          onTap: onFeedback,
+        ),
+      ],
+    );
+  }
+}
+
 // ---------------------------------------------------------------------------
 // Small atoms
 // ---------------------------------------------------------------------------
+
+Widget _tileDivider() =>
+    Divider(height: 1, color: Colors.grey.shade200, indent: 60);
 
 class _SectionHeader extends StatelessWidget {
   final String label;
