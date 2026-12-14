@@ -10,8 +10,8 @@ MOB-044's actual participant/registration payment parser using an immutable
 in-memory document fixture (no SDK platform mock),
 and COM-147's actual error formatter with fabricated exceptions. The ordinary
 app entrypoint, Firebase options, authentication and notification bootstrap are
-not started. Formation dossier navigation is disabled. There is no QR, IBAN,
-payment confirmation or reporter contact action.
+not started. Formation dossier navigation is disabled. The transfer scenarios
+use only non-payable bank details.
 
 ## Build and start on the Mini
 
@@ -84,6 +84,32 @@ serving. Do not host this lab on the existing production-backed Vercel project.
    local QR rendering alone is not validation by a bank. There is no
    email handler, bank-app launcher or confirmation action in this scenario.
    These clipboard actions never mark a registration/order paid.
+
+## Wiki captures
+
+Open the production screens and dialogs directly at
+`http://127.0.0.1:7375/?scenario=<id>`. These routes use the French CalyMob
+theme and a shared in-memory fixture for Anaïs Mertenvaux and the La Gombe
+outing. They hide the lab controls. The background screens are read-only,
+and the transfer card allows copying its fictional values.
+
+| Scenario | Initially visible |
+| --- | --- |
+| `wiki-evenement-detail` | La Gombe outing and registration button |
+| `wiki-inscription-confirmation` | Registration confirmation dialog |
+| `wiki-paiement-choix` | Registration success with transfer, QR and on-site choices |
+| `wiki-paiement-virement` | Member transfer card with QR, bank details and copy buttons |
+| `wiki-inscription-statut` | Pending payment, QR sent by email, and withdrawal button |
+| `wiki-evenements-liste` | Calendar of four fictional outings and training activities |
+
+The release smoke script emulates an Android phone at 390 × 844 logical pixels
+with a device scale factor of 3 and the browser clock fixed at
+15 March 2027, 09:00 Europe/Brussels. The captures are written to
+`build/isolated-dev-smoke/`.
+
+These screens do not validate server rules, registration, mail delivery or
+payments. The displayed `BE00 0000 0000 0000` has an invalid IBAN checksum and
+an all-zero account number. Both the IBAN and the QR encoding it are non-payable.
 
 ## Automated verification
 

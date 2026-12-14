@@ -1,4 +1,8 @@
 import '../support/isolated_dev_app.dart';
+import '../support/wiki_dev_scenarios.dart';
+import 'package:calymob/theme/app_appearance.dart';
+import 'package:calymob/widgets/epc_qr_code_widget.dart';
+import 'package:calymob/widgets/operation_unregister_button.dart';
 import 'package:calymob/widgets/event_payment_options_dialog.dart';
 import 'package:calymob/widgets/participant_payment_card.dart';
 import 'package:firebase_core/firebase_core.dart';
@@ -15,6 +19,79 @@ void main() {
   }
 
   setUpAll(() => initializeDateFormatting('fr_FR'));
+  const wikiExpectations = {
+    WikiScenario.eventDetail: ["S'inscrire"],
+    WikiScenario.registrationConfirmation: ["Confirmer l'inscription"],
+    WikiScenario.paymentOptions: [
+      'Inscription réussie !',
+      'Montant à payer : 18.00 €',
+      'Virement dans mon app bancaire',
+      'Afficher le QR de paiement',
+      'Recevoir le QR par email',
+      'Payer sur place',
+    ],
+    WikiScenario.bankTransfer: [
+      'Copier l’IBAN',
+      'Copier le montant',
+      'Copier la communication',
+    ],
+    WikiScenario.registrationStatus: [
+      'QR code envoyé par email',
+      'Annuler',
+    ],
+    WikiScenario.eventList: ['Entraînement piscine', 'Plongée à La Gombe'],
+  };
+  for (final entry in wikiExpectations.entries) {
+    testWidgets('${entry.key.id} opens at phone size without Firebase',
+        (tester) async {
+      tester.view.physicalSize = const Size(1170, 2532);
+      tester.view.devicePixelRatio = 3;
+      addTearDown(tester.view.resetPhysicalSize);
+      addTearDown(tester.view.resetDevicePixelRatio);
+
+      if (entry.key == WikiScenario.bankTransfer) {
+        // The widget-test Ahem font makes the production QR caption wider
+        // than Roboto. The release screenshot checks the default text scale.
+        tester.platformDispatcher.textScaleFactorTestValue = 0.85;
+        addTearDown(tester.platformDispatcher.clearTextScaleFactorTestValue);
+      }
+      await tester.pumpWidget(
+        WikiDevApp(scenario: entry.key, reference: DateTime.now()),
+      );
+      await tester.pump();
+      await tester.pump(const Duration(milliseconds: 400));
+
+      final app = tester.widget<MaterialApp>(find.byType(MaterialApp));
+      expect(app.theme, same(calyMobTheme));
+      expect(app.locale, calyMobLocale);
+      expect(app.debugShowCheckedModeBanner, isFalse);
+      expect(find.byKey(const Key('dev-scenario-picker')), findsNothing);
+      expect(find.textContaining(RegExp('DEV isolé|FICTIF')), findsNothing);
+      for (final expected in entry.value) {
+        expect(find.text(expected), findsOneWidget);
+      }
+      if (entry.key == WikiScenario.registrationStatus) {
+        final button = tester.widget<OperationUnregisterButton>(
+          find.byType(OperationUnregisterButton),
+        );
+        expect(button.deadlinePassed, isFalse);
+        expect(button.inscriptionId, isNotNull);
+      }
+      if (entry.key == WikiScenario.bankTransfer) {
+        final qr = tester.widget<EpcQrCodeWidget>(find.byType(EpcQrCodeWidget));
+        final iban = qr.iban;
+        // ISO 13616: move the first four chars and translate BE to 1114.
+        expect(
+            BigInt.parse('${iban.substring(4)}1114${iban.substring(2, 4)}') %
+                BigInt.from(97),
+            isNot(BigInt.one));
+        expect(find.text('Données de paiement invalides'), findsNothing);
+      }
+      expect(Firebase.apps, isEmpty);
+      expect(tester.takeException(), isNull);
+    });
+  }
+
   testWidgets('both board P1 scenarios coexist without a Firebase app',
       (tester) async {
     tester.view.physicalSize = const Size(1000, 1200);

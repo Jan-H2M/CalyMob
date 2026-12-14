@@ -26,6 +26,7 @@ import 'thread_colors_dev_scenario.dart';
 import 'loan_liability_dev_scenario.dart';
 import 'medical_expiry_dev_scenario.dart';
 import 'pool_attendance_dev_scenario.dart';
+import 'wiki_dev_scenarios.dart';
 
 const devSource = String.fromEnvironment('ISOLATED_DEV_SOURCE');
 const devEnabled = bool.fromEnvironment('ISOLATED_DEV');
@@ -68,6 +69,11 @@ Future<void> main() async {
     'pool-scan-feedback': 11,
   };
   final scenario = Uri.base.queryParameters['scenario'] ?? 'students';
+  final wikiScenario = WikiScenario.fromId(scenario);
+  if (wikiScenario != null) {
+    runApp(WikiDevApp(scenario: wikiScenario));
+    return;
+  }
   if (!pages.containsKey(scenario)) throw ArgumentError('Unknown DEV scenario');
   runApp(IsolatedDevApp(initialPage: pages[scenario]!));
 }
