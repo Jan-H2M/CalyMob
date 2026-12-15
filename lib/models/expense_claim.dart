@@ -1,5 +1,6 @@
 import 'package:cloud_firestore/cloud_firestore.dart';
 import '../contracts/expense_claim_contract.dart';
+import '../utils/document_utils.dart';
 
 /// Model ExpenseClaim - Demande de remboursement
 class ExpenseClaim {
@@ -18,6 +19,7 @@ class ExpenseClaim {
   final DateTime dateDepense;
   final DateTime dateDemande;
   final List<String> urlsJustificatifs;
+  final Set<String> pdfJustificatifs;
   final String? boutiqueSupplierBatchId;
   final String? operationId; // Lien optionnel vers opération
   final String? piscineSessionId;
@@ -55,6 +57,7 @@ class ExpenseClaim {
     required this.dateDepense,
     required this.dateDemande,
     this.urlsJustificatifs = const [],
+    this.pdfJustificatifs = const {},
     this.operationId,
     this.piscineSessionId,
     this.operationTitle,
@@ -115,31 +118,44 @@ class ExpenseClaim {
     );
     final dateRefus = _parseDate(_pick(data, ['date_refus', 'rejected_at']));
 
-    // Documenten: objet-array, simpele URL-array (legacy of canonical)
-    List<String> documents = [];
-    final docsObj = _pick(data, [
-      'documents_justificatifs',
-      'supporting_documents',
-    ]);
-    final urls = _pick(data, [
-      'urls_justificatifs',
+    final documents = <String>{};
+    final pdfs = <String>{};
+    for (final field in [
       'supporting_document_urls',
-    ]);
-    if (docsObj != null) {
-      try {
-        documents = (docsObj as List).map((d) => d['url'] as String).toList();
-      } catch (e) {
-        try {
-          documents = List<String>.from(docsObj);
-        } catch (e2) {
-          documents = [];
+      'supporting_documents',
+      'urls_justificatifs',
+      'documents_justificatifs',
+    ]) {
+      final entries = data[field];
+      if (entries is! List) continue;
+      for (final entry in entries) {
+        final url = entry is Map ? entry['url'] : entry;
+        if (url is! String || url.trim().isEmpty) continue;
+        final normalizedUrl = url.trim();
+        documents.add(normalizedUrl);
+        if (entry is Map &&
+            [
+              entry['type'],
+              entry['contentType'],
+              entry['mimeType'],
+              entry['content_type'],
+              entry['mime_type'],
+              entry['name'],
+              entry['filename'],
+              entry['fileName'],
+              entry['file_name'],
+              entry['file_type'],
+            ].whereType<String>().any(
+                  (value) =>
+                      value.toLowerCase() == 'pdf' ||
+                      DocumentUtils.isPdf(value),
+                )) {
+          pdfs.add(normalizedUrl);
         }
       }
-    } else if (urls != null) {
-      documents = List<String>.from(urls);
     }
 
-    final rawStatus = _pick(data, ['statut', 'status'])?.toString() ?? 'soumis';
+    final rawStatus = _pick(data, ['status', 'statut'])?.toString() ?? 'soumis';
 
     return ExpenseClaim(
       id: doc.id,
@@ -159,7 +175,8 @@ class ExpenseClaim {
       statut: canonicalToLegacyStatus(rawStatus),
       dateDepense: dateDepense ?? DateTime.now(),
       dateDemande: dateDemande ?? DateTime.now(),
-      urlsJustificatifs: documents,
+      urlsJustificatifs: documents.toList(),
+      pdfJustificatifs: pdfs,
       operationId: _pick(data, ['operation_id', 'evenement_id']),
       piscineSessionId: data['piscine_session_id'] as String?,
       operationTitle: _pick(data, [
@@ -212,6 +229,9 @@ class ExpenseClaim {
       'updated_at': FieldValue.serverTimestamp(),
     };
   }
+
+  bool get acceptsJustificatifs =>
+      const ['draft', 'submitted'].contains(legacyToCanonicalStatus(statut));
 
   /// Badge de couleur selon statut
   String get statusColor {

@@ -6,12 +6,14 @@ import '../utils/document_utils.dart';
 /// Widget pour afficher une galerie de photos avec preview
 class ExpensePhotoGallery extends StatelessWidget {
   final List<String> photoUrls;
+  final Set<String> pdfUrls;
   final double thumbnailSize;
   final double spacing;
 
   const ExpensePhotoGallery({
     super.key,
     required this.photoUrls,
+    this.pdfUrls = const {},
     this.thumbnailSize = 100,
     this.spacing = 8,
   });
@@ -33,8 +35,10 @@ class ExpensePhotoGallery extends StatelessWidget {
     );
   }
 
+  bool _isPdf(String url) => pdfUrls.contains(url) || DocumentUtils.isPdf(url);
+
   Widget _buildDocumentThumbnail(BuildContext context, String url, int index) {
-    final isPdf = DocumentUtils.isPdf(url);
+    final isPdf = _isPdf(url);
 
     return GestureDetector(
       onTap: () {
@@ -51,7 +55,7 @@ class ExpensePhotoGallery extends StatelessWidget {
           );
         } else {
           // Ouvrir galerie photo pour les images (filtrer les PDFs)
-          final imageUrls = photoUrls.where((url) => !DocumentUtils.isPdf(url)).toList();
+          final imageUrls = photoUrls.where((url) => !_isPdf(url)).toList();
           final imageIndex = imageUrls.indexOf(url);
 
           Navigator.push(
@@ -75,7 +79,7 @@ class ExpensePhotoGallery extends StatelessWidget {
             border: Border.all(color: Colors.grey[300]!),
             boxShadow: [
               BoxShadow(
-                color: Colors.black.withOpacity(0.1),
+                color: Colors.black.withValues(alpha: 0.1),
                 blurRadius: 4,
                 offset: const Offset(0, 2),
               ),
@@ -101,7 +105,7 @@ class ExpensePhotoGallery extends StatelessWidget {
                       end: Alignment.bottomCenter,
                       colors: [
                         Colors.transparent,
-                        Colors.black.withOpacity(0.2),
+                        Colors.black.withValues(alpha: 0.2),
                       ],
                     ),
                   ),
