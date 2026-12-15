@@ -3,6 +3,7 @@ import 'package:calymob/models/boutique/boutique_product.dart';
 import 'package:calymob/models/dive_location.dart';
 import 'package:calymob/models/event_message.dart';
 import 'package:calymob/models/exercice_lifras.dart';
+import 'package:calymob/models/material_loan.dart';
 import 'package:calymob/models/member_observation.dart';
 import 'package:calymob/models/member_profile.dart';
 import 'package:calymob/models/operation.dart';
@@ -16,6 +17,7 @@ import 'package:calymob/providers/member_provider.dart';
 import 'package:calymob/providers/operation_provider.dart';
 import 'package:calymob/providers/unread_count_provider.dart';
 import 'package:calymob/screens/boutique/boutique_cart_screen.dart';
+import 'package:calymob/screens/boutique/mes_commandes_screen.dart';
 import 'package:calymob/screens/boutique/boutique_checkout_screen.dart';
 import 'package:calymob/screens/boutique/boutique_order_confirmation_screen.dart';
 import 'package:calymob/screens/boutique/boutique_product_detail_screen.dart';
@@ -27,15 +29,24 @@ import 'package:calymob/services/boutique/boutique_access_service.dart';
 import 'package:calymob/services/boutique/boutique_service.dart';
 import 'package:calymob/services/dive_location_service.dart';
 import 'package:calymob/services/lifras_service.dart';
+import 'package:calymob/services/material_loan_service.dart';
 import 'package:calymob/services/material_return_service.dart';
+import 'package:calymob/services/member_service.dart';
 import 'package:calymob/services/member_observation_service.dart';
 import 'package:calymob/services/operation_service.dart';
 import 'package:calymob/services/profile_service.dart';
 import 'package:calymob/theme/app_appearance.dart';
+import 'package:calymob/widgets/boutique/boutique_access_guard.dart';
 import 'package:calymob/widgets/boutique/boutique_current_payment_panel.dart';
 import 'package:calymob/widgets/event_payment_options_dialog.dart';
 import 'package:calymob/widgets/ocean/ocean_gradient_background.dart';
 import 'package:calymob/widgets/participant_payment_card.dart';
+import 'package:cloud_functions/cloud_functions.dart'
+    show
+        FirebaseFunctions,
+        HttpsCallable,
+        HttpsCallableOptions,
+        HttpsCallableResult;
 import 'package:firebase_auth/firebase_auth.dart' show User;
 import 'package:flutter/material.dart';
 import 'package:provider/provider.dart';
@@ -57,7 +68,16 @@ enum WikiScenario {
   checkout('wiki-membre-validation'),
   orderCreated('wiki-membre-commande-creee'),
   paymentQr('wiki-membre-paiement-qr'),
-  loanRequestForm('wiki-membre-demande-formulaire');
+  loanRequestForm('wiki-membre-demande-formulaire'),
+  catalogue('wiki-membre-boutique-catalogue'),
+  myOrders('wiki-membre-mes-commandes'),
+  orderDetail('wiki-membre-commande-detail'),
+  loansEmpty('wiki-membre-prets-vide'),
+  loansList('wiki-membre-prets-liste'),
+  gonflageRequests('wiki-gonflage-demandes'),
+  gonflageDirect('wiki-gonflage-pret-direct'),
+  gonflageSignature('wiki-gonflage-signature'),
+  gonflageReturn('wiki-gonflage-validation-retour');
 
   const WikiScenario(this.id);
 
@@ -71,6 +91,16 @@ enum WikiScenario {
   }
 
   bool get isBoutiqueJourney => index >= boutiqueMenu.index;
+
+  bool get isGonflage => const {
+        gonflageRequests,
+        gonflageDirect,
+        gonflageSignature,
+        gonflageReturn,
+      }.contains(this);
+
+  bool get isMaterialScreen =>
+      isGonflage || this == loansEmpty || this == loansList;
 }
 
 const _clubId = 'wiki-club';
@@ -584,6 +614,7 @@ class _WikiUnread extends _FixtureNotifier implements UnreadCountProvider {
 const _boutiqueMemberId = 'wiki-membre-test-alpha';
 const _boutiqueMemberName = 'Membre Test Alpha';
 const _boutiqueMemberEmail = 'membre.test.alpha@example.org';
+const _gonflageMemberId = 'wiki-membre-test-gonflage';
 const _orderId = 'wiki-commande-0001';
 const _orderNumber = 'BTQ-2027-0001';
 
@@ -788,7 +819,86 @@ class _WikiBoutiqueSceneState extends State<_WikiBoutiqueScene> {
         );
       }
       if (widget.scenario == WikiScenario.paymentQr) _scrollToPayment();
+      _drive();
     });
+  }
+
+  /// Reaches the sheets and detail routes through the production callbacks of
+  /// the real controls, because the scene itself ignores every pointer.
+  Future<void> _drive() async {
+    Future<void> settle() =>
+        Future<void>.delayed(const Duration(milliseconds: 500));
+    switch (widget.scenario) {
+      case WikiScenario.orderDetail:
+        await settle();
+        await _press('BTQ-2027-0001');
+      case WikiScenario.gonflageDirect:
+        await settle();
+        await _press('Prêt direct');
+      case WikiScenario.gonflageSignature:
+        await settle();
+        await _press('Membre Test Alpha');
+        await settle();
+        await _press('Préparer le prêt');
+        await settle();
+        // Assign the physical items (N° CDC) the way staff do with the menu.
+        final assigned = [
+          _WikiLoanData.bottle.id,
+          _WikiLoanData.vest.id,
+        ];
+        final dropdowns = <DropdownButtonFormField<String>>[];
+        void collect(Element element) {
+          final widget = element.widget;
+          if (widget is DropdownButtonFormField<String>) dropdowns.add(widget);
+          element.visitChildren(collect);
+        }
+
+        WidgetsBinding.instance.rootElement!.visitChildren(collect);
+        for (var i = 0; i < dropdowns.length && i < assigned.length; i++) {
+          dropdowns[i].onChanged?.call(assigned[i]);
+        }
+        await settle();
+        await _press('Remettre le matériel (2)');
+      case WikiScenario.gonflageReturn:
+        await settle();
+        await _press('Retours');
+        await settle();
+        await _press('Membre Test Gamma');
+        await settle();
+        await _press(_WikiLoanData.activeLoan('wiki-pret-2', 'PRET-2027-0002',
+                'wiki-membre-test-gamma', 'Membre Test Gamma')
+            .loanNumber);
+        await settle();
+      default:
+        break;
+    }
+  }
+
+  /// Calls the callback of the nearest control around the text [label].
+  Future<void> _press(String label) async {
+    VoidCallback? action;
+    void visit(Element element) {
+      if (action != null) return;
+      final child = element.widget;
+      if (child is Text && child.data == label) {
+        element.visitAncestorElements((ancestor) {
+          final control = ancestor.widget;
+          final callback = switch (control) {
+            InkWell() => control.onTap,
+            ButtonStyleButton() => control.onPressed,
+            _ => null,
+          };
+          if (callback == null) return true;
+          action = callback;
+          return false;
+        });
+      }
+      if (action == null) element.visitChildren(visit);
+    }
+
+    WidgetsBinding.instance.rootElement!.visitChildren(visit);
+    if (action == null) throw StateError('Control unavailable: $label');
+    action!();
   }
 
   // The panel loads its snapshot a moment after the first frame.
@@ -837,6 +947,30 @@ class _WikiBoutiqueSceneState extends State<_WikiBoutiqueScene> {
               ),
             ),
           ),
+        WikiScenario.catalogue => BoutiqueProductsScreen(
+            boutiqueService: _WikiBoutiqueService(_WikiBoutiqueCatalogue.all),
+          ),
+        WikiScenario.myOrders ||
+        WikiScenario.orderDetail =>
+          BoutiqueAccessScope(
+            accessService: _WikiBoutiqueAccess(),
+            clubId: _clubId,
+            userId: _boutiqueMemberId,
+            // The detail route is pushed above the providers of this scene.
+            testUserIdOverride: _boutiqueMemberId,
+            child: MesCommandesScreen(functions: _WikiFunctions()),
+          ),
+        WikiScenario.loansEmpty ||
+        WikiScenario.loansList ||
+        WikiScenario.gonflageRequests ||
+        WikiScenario.gonflageDirect ||
+        WikiScenario.gonflageSignature ||
+        WikiScenario.gonflageReturn =>
+          MaterialReturnsScreen(
+            returnService: _WikiReturnService(widget.scenario),
+            loanService: _WikiLoanService(widget.scenario),
+            memberService: _WikiMemberService(),
+          ),
         WikiScenario.loanRequestForm => const Scaffold(
             body: OceanGradientBackground(
               creatures: CreatureSet.bubbles,
@@ -852,9 +986,9 @@ class _WikiBoutiqueSceneState extends State<_WikiBoutiqueScene> {
     return MultiProvider(
       providers: [
         ChangeNotifierProvider<AuthProvider>(
-            create: (_) => _WikiBoutiqueAuth()),
+            create: (_) => _WikiBoutiqueAuth(widget.scenario.isGonflage)),
         ChangeNotifierProvider<MemberProvider>(
-            create: (_) => _WikiBoutiqueMember()),
+            create: (_) => _WikiBoutiqueMember(widget.scenario.isGonflage)),
         ChangeNotifierProvider<BoutiqueCartProvider>.value(value: _cart),
       ],
       // Capture-only: no route or action may leave this screen. Modal routes
@@ -865,24 +999,40 @@ class _WikiBoutiqueSceneState extends State<_WikiBoutiqueScene> {
 }
 
 class _WikiBoutiqueUser extends _Fixture implements User {
+  _WikiBoutiqueUser(this.gonflage);
+
+  final bool gonflage;
+
   @override
-  String get uid => _boutiqueMemberId;
+  String get uid => gonflage ? _gonflageMemberId : _boutiqueMemberId;
 
   @override
   String get email => _boutiqueMemberEmail;
 }
 
 class _WikiBoutiqueAuth extends _FixtureNotifier implements AuthProvider {
+  _WikiBoutiqueAuth(this.gonflage);
+
+  final bool gonflage;
+
   @override
-  User get currentUser => _WikiBoutiqueUser();
+  User get currentUser => _WikiBoutiqueUser(gonflage);
 
   @override
   bool get isLoading => false;
 }
 
 class _WikiBoutiqueMember extends _FixtureNotifier implements MemberProvider {
+  _WikiBoutiqueMember(this.gonflage);
+
+  final bool gonflage;
+
   @override
-  String get displayName => _boutiqueMemberName;
+  bool get isGonflage => gonflage;
+
+  @override
+  String get displayName =>
+      gonflage ? 'Membre Test Gonflage' : _boutiqueMemberName;
 
   @override
   String? get email => _boutiqueMemberEmail;
@@ -918,4 +1068,245 @@ class _WikiBoutiqueService extends _Fixture implements BoutiqueService {
   @override
   Stream<List<BoutiqueProduct>> watchPublishedProducts(String clubId) =>
       Stream.value(products);
+}
+
+// ---------------------------------------------------------------------------
+// Orders list and detail: an in-memory FirebaseFunctions.
+// ---------------------------------------------------------------------------
+
+class _WikiFunctions extends _Fixture implements FirebaseFunctions {
+  @override
+  HttpsCallable httpsCallable(String name, {HttpsCallableOptions? options}) {
+    if (name != 'listBoutiqueOrders') {
+      throw UnsupportedError('Only the read-only order list is available.');
+    }
+    return _WikiOrdersCallable();
+  }
+}
+
+class _WikiOrdersCallable extends _Fixture implements HttpsCallable {
+  static Map<String, dynamic> _item(
+    BoutiqueProduct product,
+    String size,
+    BoutiqueDeliveryMode mode,
+  ) {
+    final line = _WikiBoutiqueCatalogue.line(product, size, mode, 1);
+    return {
+      'productId': product.id,
+      'variantId': line.variantId,
+      'deliveryMode': line.deliveryMode,
+      'qty': 1,
+      'lineTotal': line.lineTotal,
+      'productSnapshot': {'name': product.name, 'variantLabel': size},
+    };
+  }
+
+  static List<Map<String, dynamic>> get orders => [
+        {
+          'id': _orderId,
+          'orderNumber': _orderNumber,
+          'status': 'awaiting_payment',
+          'paymentCommunication': _orderNumber,
+          'pricing': {'total': _WikiBoutiqueCatalogue.cartTotal},
+          'payment': {'status': 'pending', 'email_status': 'sent'},
+          'items': [
+            _item(_WikiBoutiqueCatalogue.shirt, 'M',
+                BoutiqueDeliveryMode.poolPickup),
+            _item(_WikiBoutiqueCatalogue.sweat, 'L', BoutiqueDeliveryMode.post),
+          ],
+        },
+        {
+          'id': 'wiki-commande-0002',
+          'orderNumber': 'BTQ-2027-0002',
+          'status': 'delivered',
+          'paymentCommunication': 'BTQ-2027-0002',
+          'pricing': {'total': 12.0},
+          'payment': {'status': 'paid'},
+          'items': [
+            _item(_WikiBoutiqueCatalogue.cap, 'Taille unique',
+                BoutiqueDeliveryMode.poolPickup),
+          ],
+        },
+      ];
+
+  @override
+  Future<HttpsCallableResult<T>> call<T>([dynamic parameters]) async =>
+      _WikiCallableResult<T>({'orders': orders} as T);
+}
+
+class _WikiCallableResult<T> extends _Fixture
+    implements HttpsCallableResult<T> {
+  _WikiCallableResult(this._data);
+
+  final T _data;
+
+  @override
+  T get data => _data;
+}
+
+// ---------------------------------------------------------------------------
+// Material loans: fictional items, loans and requests, served from memory.
+// ---------------------------------------------------------------------------
+
+class _WikiLoanData {
+  static const bottle = MaterialLoanItem(
+    id: 'wiki-bt-1',
+    code: 'BT-012',
+    name: 'Bouteille 12 L',
+    variant: '12 L',
+    status: 'disponible',
+    typeId: 'bouteille',
+    typeName: 'Bouteille',
+  );
+
+  static const vest = MaterialLoanItem(
+    id: 'wiki-gilet-1',
+    code: 'GILET-004',
+    name: 'Gilet stabilisateur',
+    brand: 'Marque Test',
+    variant: 'M',
+    status: 'disponible',
+    typeId: 'gilet',
+    typeName: 'Gilet',
+  );
+
+  static const regulator = MaterialLoanItem(
+    id: 'wiki-det-1',
+    code: 'DET-007',
+    name: 'Détendeur',
+    brand: 'Marque Test',
+    status: 'disponible',
+    typeId: 'detendeur',
+    typeName: 'Détendeur',
+  );
+
+  static const catalog = [bottle, vest, regulator];
+
+  static MaterialLoanRequest request(String id, String memberId, String name,
+          DateTime start, DateTime end) =>
+      MaterialLoanRequest(
+        id: id,
+        memberId: memberId,
+        memberName: name,
+        memberEmail: 'membre.test@example.org',
+        itemIds: const [],
+        lines: const [
+          MaterialLoanRequestLine(
+            category: 'Bouteille',
+            attributes: {'option': '12 L'},
+          ),
+          MaterialLoanRequestLine(
+            category: 'Gilet',
+            attributes: {'option': 'M'},
+          ),
+        ],
+        requestedStartDate: start,
+        expectedReturnDate: end,
+        status: 'submitted',
+        items: const [],
+      );
+
+  static MaterialLoan activeLoan(
+          String id, String number, String memberId, String name) =>
+      MaterialLoan(
+        id: id,
+        loanNumber: number,
+        memberId: memberId,
+        memberName: name,
+        itemIds: const ['wiki-bt-1', 'wiki-gilet-1'],
+        loanDate: DateTime(2027, 3, 8),
+        expectedReturnDate: DateTime(2027, 3, 29),
+        cautionAmount: 50,
+        cautionStatus: 'paid',
+        status: 'actif',
+        items: const [bottle, vest],
+      );
+
+  static final alphaRequest = request('wiki-demande-1', _boutiqueMemberId,
+      _boutiqueMemberName, DateTime(2027, 3, 20), DateTime(2027, 3, 29));
+  static final betaRequest = request('wiki-demande-2', 'wiki-membre-test-beta',
+      'Membre Test Beta', DateTime(2027, 3, 22), DateTime(2027, 3, 31));
+  static final alphaLoan = activeLoan(
+      'wiki-pret-1', 'PRET-2027-0001', _boutiqueMemberId, _boutiqueMemberName);
+  static final gammaLoan = activeLoan('wiki-pret-2', 'PRET-2027-0002',
+      'wiki-membre-test-gamma', 'Membre Test Gamma');
+}
+
+class _WikiReturnService extends _Fixture implements MaterialReturnService {
+  _WikiReturnService(this.scenario);
+
+  final WikiScenario scenario;
+
+  List<MaterialLoanRequest> get _requests => switch (scenario) {
+        WikiScenario.loansList => [_WikiLoanData.alphaRequest],
+        WikiScenario.loansEmpty => const [],
+        WikiScenario.gonflageReturn => const [],
+        _ => [_WikiLoanData.alphaRequest, _WikiLoanData.betaRequest],
+      };
+
+  @override
+  bool get liabilityDeclarationEnabled => false;
+
+  @override
+  Stream<List<MaterialLoanRequest>> watchOpenLoanRequests({
+    required String clubId,
+  }) =>
+      Stream.value(_requests);
+
+  @override
+  Stream<List<MaterialLoanRequest>> watchMyLoanRequests({
+    required String clubId,
+    required String memberId,
+  }) =>
+      Stream.value(
+        _requests.where((request) => request.memberId == memberId).toList(),
+      );
+
+  @override
+  Stream<List<MaterialLoan>> watchReturnableLoans(String clubId) =>
+      Stream.value(scenario == WikiScenario.gonflageReturn
+          ? [_WikiLoanData.gammaLoan]
+          : const []);
+
+  @override
+  Stream<List<MaterialLoanItem>> watchRequestCatalog(String clubId) =>
+      Stream.value(_WikiLoanData.catalog);
+}
+
+class _WikiLoanService extends _Fixture implements MaterialLoanService {
+  _WikiLoanService(this.scenario);
+
+  final WikiScenario scenario;
+
+  @override
+  Stream<List<MaterialLoan>> watchPendingPaymentLoans(String clubId) =>
+      Stream.value(const []);
+
+  @override
+  Stream<List<MaterialLoan>> watchMyActiveLoans({
+    required String clubId,
+    required String memberId,
+  }) =>
+      Stream.value(scenario == WikiScenario.loansList
+          ? [_WikiLoanData.alphaLoan]
+          : const []);
+
+  @override
+  Future<List<MaterialLoanMember>> loadActiveMembers(String clubId) async => [
+        const MaterialLoanMember(
+            id: _boutiqueMemberId, name: _boutiqueMemberName),
+        const MaterialLoanMember(
+            id: 'wiki-membre-test-beta', name: 'Membre Test Beta'),
+      ];
+}
+
+class _WikiMemberService extends _Fixture implements MemberService {
+  @override
+  Future<MemberProfile?> getMemberById(String clubId, String memberId) async =>
+      MemberProfile(
+        id: memberId,
+        prenom: 'Membre',
+        nom: 'Test',
+        email: 'membre.test@example.org',
+      );
 }

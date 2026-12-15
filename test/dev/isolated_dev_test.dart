@@ -140,6 +140,46 @@ void main() {
       'Copier l’IBAN',
     ],
     WikiScenario.loanRequestForm: ['Demande de pret', 'Bouteille', 'Gilet'],
+    WikiScenario.catalogue: [
+      'Boutique',
+      'T-shirt club Calypso',
+      'Sweat à capuche Calypso',
+    ],
+    WikiScenario.myOrders: [
+      'Mes commandes',
+      'BTQ-2027-0001',
+      'BTQ-2027-0002',
+      'À payer',
+    ],
+    WikiScenario.orderDetail: [
+      'Articles',
+      'Email de paiement envoyé',
+      'T-shirt club Calypso',
+      'Supprimer la commande',
+    ],
+    WikiScenario.loansEmpty: [
+      'Demander du matériel',
+      'Aucun matériel emprunté',
+    ],
+    WikiScenario.loansList: [
+      'Mon matériel emprunté',
+      'PRET-2027-0001',
+      'Mes demandes',
+      'Prêt actif',
+    ],
+    WikiScenario.gonflageRequests: [
+      'Prêts de matériel',
+      'Demandes par membre',
+      'Membre Test Alpha',
+      'Membre Test Beta',
+    ],
+    WikiScenario.gonflageDirect: ['Nouveau prêt direct'],
+    WikiScenario.gonflageSignature: [
+      'Signature du prêt',
+      'Matériel remis',
+      'À lire avant de signer',
+    ],
+    WikiScenario.gonflageReturn: ['Valider le retour'],
   };
   for (final entry in boutiqueExpectations.entries) {
     testWidgets('${entry.key.id} opens at phone size without Firebase',
@@ -153,8 +193,22 @@ void main() {
       tester.platformDispatcher.textScaleFactorTestValue = 0.85;
       addTearDown(tester.platformDispatcher.clearTextScaleFactorTestValue);
 
+      if (entry.key == WikiScenario.gonflageReturn) {
+        // The Ahem test font makes the condition dropdown wider than Roboto;
+        // the release screenshot checks the real layout.
+        final previous = FlutterError.onError;
+        FlutterError.onError = (details) {
+          if (details.exceptionAsString().contains('RenderFlex overflowed')) {
+            return;
+          }
+          previous?.call(details);
+        };
+        addTearDown(() => FlutterError.onError = previous);
+      }
+
       await tester.pumpWidget(WikiDevApp(scenario: entry.key));
-      for (var frame = 0; frame < 12; frame++) {
+      // Scenes that open a sheet or detail route need a few more frames.
+      for (var frame = 0; frame < 45; frame++) {
         await tester.pump(const Duration(milliseconds: 100));
       }
 
