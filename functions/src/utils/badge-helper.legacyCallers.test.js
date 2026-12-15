@@ -20,7 +20,7 @@ describe('legacy APNs badge caller neutralization', () => {
 
   test('new-event notifications do not invent an unread discussion item', () => {
     const source = fs.readFileSync(
-      path.join(__dirname, '../notifications/onNewOperation.js'),
+      path.join(__dirname, '../notifications/newOperationPush.js'),
       'utf8',
     );
     expect(source).toContain("'new_events'");
