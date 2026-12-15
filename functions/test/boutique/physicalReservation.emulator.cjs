@@ -2,7 +2,8 @@
 
 const { test, after } = require('node:test');
 const assert = require('node:assert/strict');
-if (process.env.FIRESTORE_EMULATOR_HOST !== '127.0.0.1:8087' || process.env.GCLOUD_PROJECT !== 'demo-boutique-qr') {
+if (!['127.0.0.1:8087', '127.0.0.1:8088'].includes(process.env.FIRESTORE_EMULATOR_HOST)
+    || process.env.GCLOUD_PROJECT !== 'demo-boutique-qr') {
   throw new Error('Demo emulator only');
 }
 const admin = require('firebase-admin');
