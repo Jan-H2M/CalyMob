@@ -636,6 +636,8 @@ async function createBoutiqueOrderHandler(request, dependencies = {}) {
         const lines = [];
         const productCache = new Map();
         const inventoryReservations = [];
+        const physicalStockCache = new Map();
+        const physicalReservations = [];
         let itemsSubtotal = 0;
         let deliverySurcharges = 0;
 
@@ -739,8 +741,34 @@ async function createBoutiqueOrderHandler(request, dependencies = {}) {
           itemsSubtotal += lineTotal;
           deliverySurcharges += lineDeliverySurcharge;
 
+          const lineId = createUuid();
+          let selectedPhysicalUnits = [];
+          if (inventoryMode === 'preorder' && product.autoReservePhysicalStock === true
+              && product.embroidery?.enabled !== true && !customizations) {
+            let available = physicalStockCache.get(productId);
+            if (!available) {
+              const stockSnapshot = await transaction.get(
+                clubRef.collection('boutique_physical_stock_units').where('productId', '==', productId),
+              );
+              available = stockSnapshot.docs.map((snapshot) => ({ ref: snapshot.ref, data: snapshot.data() }));
+              physicalStockCache.set(productId, available);
+            }
+            selectedPhysicalUnits = available.filter(({ data }) => data.variantId === variantId
+              && data.destination === 'free' && data.saleStatus === 'sale_ready'
+              && data.finish === 'not_required_reviewed' && data.requiresEmbroidery === false
+              && typeof data.location === 'string' && data.location.trim()
+              && !data.inventoryExcluded && !data.transportMissionId && !data.pickupMissionId
+              && !data.handover && !data.customerOrderId && !data.customerLineId).slice(0, qty);
+            const selectedIds = new Set(selectedPhysicalUnits.map(({ ref }) => ref.id));
+            physicalStockCache.set(productId, available.filter(({ ref }) => !selectedIds.has(ref.id)));
+            if (selectedPhysicalUnits.length === qty) fulfillmentStatus = 'pending';
+            for (const unit of selectedPhysicalUnits) {
+              physicalReservations.push({ ...unit, productId, variantId, lineId });
+            }
+          }
+
           lines.push({
-            lineId: createUuid(),
+            lineId,
             productId,
             variantId,
             qty,
@@ -751,6 +779,11 @@ async function createBoutiqueOrderHandler(request, dependencies = {}) {
             deliveryAddress,
             fulfillmentStatus,
             customizations,
+            ...(selectedPhysicalUnits.length ? {
+              physicalStockUnitIds: selectedPhysicalUnits.map(({ ref }) => ref.id),
+              sourcingChoice: 'embroidered_stock',
+              physicalAutoReserved: true,
+            } : {}),
             productSnapshot: {
               name: product.name || '',
               variantLabel: variant.label || '',
@@ -782,6 +815,25 @@ async function createBoutiqueOrderHandler(request, dependencies = {}) {
           communication: paymentCommunication,
         });
         const qrCodeUrl = await qrToDataURL(epcPayload);
+
+        for (const unit of physicalReservations) {
+          transaction.update(unit.ref, {
+            destination: 'customer_reserved',
+            customerOrderId: orderRef.id,
+            customerLineId: unit.lineId,
+            customerName: buyer.displayName,
+            updatedAt: now,
+            history: [...(unit.data.history || []), {
+              kind: 'destination_changed', at: now, by: request.auth.uid,
+              from: 'free', to: 'customer_reserved', note: `Commande ${orderNumber}`,
+            }],
+          });
+          transaction.set(inventoryMutationsRef.doc(), {
+            productId: unit.productId, variantId: unit.variantId, unitId: unit.ref.id,
+            change: -1, reason: 'reservation', orderId: orderRef.id, byUserId: request.auth.uid,
+            timestamp: now, createdAt: serverTimestamp(), updatedAt: serverTimestamp(),
+          });
+        }
 
         for (const cachedProduct of productCache.values()) {
           transaction.update(cachedProduct.ref, {
