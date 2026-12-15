@@ -2,6 +2,7 @@ const {
   buildBoutiqueOrderTemplateData,
   createBoutiqueOrderHandler,
 } = require('./createOrder');
+const { cancelBoutiqueOrderHandler } = require('./cancelOrder');
 
 function clone(value) {
   if (Array.isArray(value)) return value.map(clone);
@@ -216,6 +217,111 @@ function run(db, input = request(), overrides = {}) {
 }
 
 describe('createBoutiqueOrder callable transaction', () => {
+  test('reserves ready physical pieces and backorders only the remainder', async () => {
+    const state = seed();
+    state[productPath].inventoryMode = 'preorder';
+    state[productPath].autoReservePhysicalStock = true;
+    state[productPath].variants[0].stockCount = 0;
+    const units = `clubs/${clubId}/boutique_physical_stock_units`;
+    state[`${units}/ready`] = {
+      productId: 'product-1', variantId: 'size-m', destination: 'free', saleStatus: 'sale_ready',
+      finish: 'not_required_reviewed', requiresEmbroidery: false, location: 'Geoffroy', history: [],
+    };
+    state[`${units}/transport`] = { ...state[`${units}/ready`], transportMissionId: 'mission-1' };
+    const db = new MemoryFirestore(state);
+    await run(db);
+    const order = [...db.docs.entries()].find(([path]) => /\/orders\//.test(path))[1];
+    expect(order.items[0].physicalStockUnitIds).toEqual(['ready']);
+    expect(order.items[0].fulfillmentStatus).toBe('awaiting_restock');
+    expect(order.items[0].productSnapshot.reservedQty).toBe(0);
+    expect(db.docs.get(`${units}/ready`)).toMatchObject({ destination: 'customer_reserved', location: 'Geoffroy' });
+    expect(db.docs.get(`${units}/transport`).destination).toBe('free');
+    expect(db.docs.get(productPath).variants[0].stockCount).toBe(0);
+  });
+
+  test('a second line cannot reserve the same physical piece', async () => {
+    const state = seed();
+    state[productPath].inventoryMode = 'preorder';
+    state[productPath].autoReservePhysicalStock = true;
+    const path = `clubs/${clubId}/boutique_physical_stock_units/ready`;
+    state[path] = { productId: 'product-1', variantId: 'size-m', destination: 'free', saleStatus: 'sale_ready',
+      finish: 'not_required_reviewed', requiresEmbroidery: false, location: 'Geoffroy', history: [] };
+    const db = new MemoryFirestore(state);
+    let counter = 0;
+    await run(db, request({ items: [
+      { productId: 'product-1', variantId: 'size-m', qty: 1 },
+      { productId: 'product-1', variantId: 'size-m', qty: 1 },
+    ] }), { randomUUID: () => `line-${++counter}` });
+    const order = [...db.docs.entries()].find(([key]) => /\/orders\//.test(key))[1];
+    expect(order.items[0].physicalStockUnitIds).toEqual(['ready']);
+    expect(order.items[1].physicalStockUnitIds).toBeUndefined();
+    expect(order.items[1].fulfillmentStatus).toBe('awaiting_restock');
+  });
+
+  test('preorders without the physical stock option keep their existing behavior', async () => {
+    const state = seed();
+    state[productPath].inventoryMode = 'preorder';
+    const db = new MemoryFirestore(state);
+    await run(db);
+    const order = [...db.docs.entries()].find(([path]) => /\/orders\//.test(path))[1];
+    expect(order.items[0].physicalStockUnitIds).toBeUndefined();
+    expect(order.items[0].fulfillmentStatus).toBe('awaiting_restock');
+  });
+
+  test('digital delivery does not reserve a physical piece', async () => {
+    const state = seed();
+    state[productPath].inventoryMode = 'preorder';
+    state[productPath].autoReservePhysicalStock = true;
+    state[productPath].deliveryModes = ['digital', 'pool_pickup'];
+    const path = `clubs/${clubId}/boutique_physical_stock_units/ready`;
+    state[path] = { productId: 'product-1', variantId: 'size-m', destination: 'free', saleStatus: 'sale_ready',
+      finish: 'not_required_reviewed', requiresEmbroidery: false, location: 'Geoffroy', history: [] };
+    const db = new MemoryFirestore(state);
+    await run(db, request({ items: [{ productId: 'product-1', variantId: 'size-m', qty: 1, deliveryMode: 'digital' }] }));
+    const order = [...db.docs.entries()].find(([key]) => /\/orders\//.test(key))[1];
+    expect(order.items[0].physicalStockUnitIds).toBeUndefined();
+    expect(db.docs.get(path).destination).toBe('free');
+  });
+
+  test('unsupported physical piece identifiers remain available for manual review', async () => {
+    const state = seed();
+    state[productPath].inventoryMode = 'preorder';
+    state[productPath].autoReservePhysicalStock = true;
+    const path = `clubs/${clubId}/boutique_physical_stock_units/${'x'.repeat(150)}`;
+    state[path] = { productId: 'product-1', variantId: 'size-m', destination: 'free', saleStatus: 'sale_ready',
+      finish: 'not_required_reviewed', requiresEmbroidery: false, location: 'Geoffroy', history: [] };
+    const db = new MemoryFirestore(state);
+    await run(db, request({ items: [{ productId: 'product-1', variantId: 'size-m', qty: 1 }] }));
+    const order = [...db.docs.entries()].find(([key]) => /\/orders\//.test(key))[1];
+    expect(order.items[0].physicalStockUnitIds).toBeUndefined();
+    expect(order.items[0].fulfillmentStatus).toBe('awaiting_restock');
+    expect(db.docs.get(path).destination).toBe('free');
+  });
+
+  test.each([false, true])('cancellation handles a reserved piece with transport active = %s', async (transportActive) => {
+    const state = seed();
+    state[productPath].inventoryMode = 'preorder';
+    state[productPath].autoReservePhysicalStock = true;
+    const path = `clubs/${clubId}/boutique_physical_stock_units/ready`;
+    state[path] = { productId: 'product-1', variantId: 'size-m', destination: 'free', saleStatus: 'sale_ready',
+      finish: 'not_required_reviewed', requiresEmbroidery: false, location: 'Geoffroy', history: [] };
+    const db = new MemoryFirestore(state);
+    const result = await run(db, request({ items: [{ productId: 'product-1', variantId: 'size-m', qty: 1 }] }));
+    if (transportActive) db.applyUpdate(path, { transportMissionId: 'mission-1' });
+    const cancellation = cancelBoutiqueOrderHandler(
+      { auth: { uid }, data: { clubId, orderId: result.orderId } },
+      { db, assertAccess: async () => ({}) },
+    );
+    if (transportActive) {
+      await expect(cancellation).rejects.toMatchObject({ code: 'failed-precondition' });
+      expect(db.docs.get(path).destination).toBe('customer_reserved');
+      expect(db.docs.get(`clubs/${clubId}/orders/${result.orderId}`).status).toBe('awaiting_payment');
+    } else {
+      await expect(cancellation).resolves.toEqual({ success: true });
+      expect(db.docs.get(path)).toMatchObject({ destination: 'free', location: 'Geoffroy', customerOrderId: null });
+      expect(db.docs.get(`clubs/${clubId}/orders/${result.orderId}`).status).toBe('cancelled');
+    }
+  });
   test('MOB-052 persists canonical colour in both immutable order snapshots and payment description', async () => {
     const state=seed();
     state[productPath].embroidery={enabled:true,technique:'embroidery',name:{enabled:true,zones:['back'],pricingMode:'fixed',fixedPrice:4,color:'Rouge',allowedColors:['Rouge','Bleu']}};
