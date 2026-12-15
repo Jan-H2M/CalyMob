@@ -44,7 +44,18 @@ Future<void> showMaterialLoanRequestForm(
             request: request));
 
 class MaterialReturnsScreen extends StatefulWidget {
-  const MaterialReturnsScreen({super.key});
+  /// Optional injection points for tests and the isolated DEV lab. When null
+  /// the screen creates the regular services.
+  final MaterialReturnService? returnService;
+  final MaterialLoanService? loanService;
+  final MemberService? memberService;
+
+  const MaterialReturnsScreen({
+    super.key,
+    this.returnService,
+    this.loanService,
+    this.memberService,
+  });
 
   @override
   State<MaterialReturnsScreen> createState() => _MaterialReturnsScreenState();
@@ -53,12 +64,19 @@ class MaterialReturnsScreen extends StatefulWidget {
 enum _MaterialLoanTab { requests, returns }
 
 class _MaterialReturnsScreenState extends State<MaterialReturnsScreen> {
-  final _service = MaterialReturnService();
-  final _loanService = MaterialLoanService();
+  late final MaterialReturnService _service;
+  late final MaterialLoanService _loanService;
   final _clubId = FirebaseConfig.defaultClubId;
   _MaterialLoanTab _activeTab = _MaterialLoanTab.requests;
   String? _selectedRequestMemberId;
   String? _selectedReturnMemberId;
+
+  @override
+  void initState() {
+    super.initState();
+    _service = widget.returnService ?? MaterialReturnService();
+    _loanService = widget.loanService ?? MaterialLoanService();
+  }
 
   @override
   Widget build(BuildContext context) {
@@ -185,6 +203,7 @@ class _MaterialReturnsScreenState extends State<MaterialReturnsScreen> {
                           ? _GonflageMemberRequestCard(
                               group: group,
                               clubId: _clubId,
+                              memberService: widget.memberService,
                               currentLoans:
                                   loansByMember[group.memberId] ?? const [],
                               onTap: () => setState(
@@ -249,6 +268,7 @@ class _MaterialReturnsScreenState extends State<MaterialReturnsScreen> {
                           ? _GonflageMemberReturnCard(
                               group: group,
                               clubId: _clubId,
+                              memberService: widget.memberService,
                               onTap: () => setState(
                                 () => _selectedReturnMemberId = group.memberId,
                               ),
@@ -1315,11 +1335,13 @@ class _GonflageMemberRequestCard extends StatefulWidget {
   final String clubId;
   final List<MaterialLoan> currentLoans;
   final VoidCallback onTap;
+  final MemberService? memberService;
 
   const _GonflageMemberRequestCard({
     required this.group,
     required this.clubId,
     required this.currentLoans,
+    this.memberService,
     required this.onTap,
   });
 
@@ -1335,7 +1357,7 @@ class _GonflageMemberRequestCardState
   @override
   void initState() {
     super.initState();
-    _memberProfile = MemberService().getMemberById(
+    _memberProfile = (widget.memberService ?? MemberService()).getMemberById(
       widget.clubId,
       widget.group.memberId,
     );
@@ -1488,11 +1510,13 @@ class _GonflageMemberReturnCard extends StatefulWidget {
   final _LoanReturnMemberGroup group;
   final String clubId;
   final VoidCallback onTap;
+  final MemberService? memberService;
 
   const _GonflageMemberReturnCard({
     required this.group,
     required this.clubId,
     required this.onTap,
+    this.memberService,
   });
 
   @override
@@ -1506,7 +1530,7 @@ class _GonflageMemberReturnCardState extends State<_GonflageMemberReturnCard> {
   @override
   void initState() {
     super.initState();
-    _memberProfile = MemberService().getMemberById(
+    _memberProfile = (widget.memberService ?? MemberService()).getMemberById(
       widget.clubId,
       widget.group.memberId,
     );

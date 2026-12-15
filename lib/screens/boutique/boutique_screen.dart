@@ -330,16 +330,26 @@ class _BoutiqueScreenState extends State<BoutiqueScreen> {
 }
 
 class BoutiqueProductsScreen extends StatefulWidget {
-  const BoutiqueProductsScreen({super.key});
+  /// Optional injection point for tests and the isolated DEV lab. When null
+  /// the screen creates the regular [BoutiqueService].
+  final BoutiqueService? boutiqueService;
+
+  const BoutiqueProductsScreen({super.key, this.boutiqueService});
 
   @override
   State<BoutiqueProductsScreen> createState() => _BoutiqueProductsScreenState();
 }
 
 class _BoutiqueProductsScreenState extends State<BoutiqueProductsScreen> {
-  final BoutiqueService _service = BoutiqueService();
+  late final BoutiqueService _service;
   BoutiqueProductCategory? _selectedCategory =
       BoutiqueProductCategory.vetements;
+
+  @override
+  void initState() {
+    super.initState();
+    _service = widget.boutiqueService ?? BoutiqueService();
+  }
 
   @override
   Widget build(BuildContext context) {
