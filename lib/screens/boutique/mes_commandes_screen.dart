@@ -11,7 +11,11 @@ import '../../widgets/ocean/ocean_gradient_background.dart';
 import '../../widgets/payment_communication_copy_button.dart';
 
 class MesCommandesScreen extends StatefulWidget {
-  const MesCommandesScreen({super.key});
+  /// Optional injection point for tests and the isolated DEV lab. When null
+  /// the screen uses the europe-west1 [FirebaseFunctions] instance.
+  final FirebaseFunctions? functions;
+
+  const MesCommandesScreen({super.key, this.functions});
 
   @override
   State<MesCommandesScreen> createState() => _MesCommandesScreenState();
@@ -20,6 +24,9 @@ class MesCommandesScreen extends StatefulWidget {
 class _MesCommandesScreenState extends State<MesCommandesScreen> {
   late Future<List<Map<String, dynamic>>> _ordersFuture;
 
+  FirebaseFunctions get _functions =>
+      widget.functions ?? FirebaseFunctions.instanceFor(region: 'europe-west1');
+
   @override
   void initState() {
     super.initState();
@@ -27,7 +34,7 @@ class _MesCommandesScreenState extends State<MesCommandesScreen> {
   }
 
   Future<List<Map<String, dynamic>>> _loadOrders() async {
-    final result = await FirebaseFunctions.instanceFor(region: 'europe-west1')
+    final result = await _functions
         .httpsCallable('listBoutiqueOrders')
         .call({'clubId': FirebaseConfig.defaultClubId});
     final data = Map<String, dynamic>.from(result.data as Map);
@@ -76,9 +83,7 @@ class _MesCommandesScreenState extends State<MesCommandesScreen> {
     // Fix audit 2026-07-19 (H13): foutafhandeling — voordien kreeg de
     // gebruiker bij een mislukte annulatie geen enkele feedback.
     try {
-      await FirebaseFunctions.instanceFor(
-        region: 'europe-west1',
-      ).httpsCallable('cancelBoutiqueOrder').call({
+      await _functions.httpsCallable('cancelBoutiqueOrder').call({
         'clubId': FirebaseConfig.defaultClubId,
         'orderId': order['id'],
       });
@@ -103,9 +108,7 @@ class _MesCommandesScreenState extends State<MesCommandesScreen> {
 
   Future<void> _resendPaymentEmail(Map<String, dynamic> order) async {
     try {
-      await FirebaseFunctions.instanceFor(
-        region: 'europe-west1',
-      ).httpsCallable('sendBoutiqueOrderPaymentEmail').call({
+      await _functions.httpsCallable('sendBoutiqueOrderPaymentEmail').call({
         'clubId': FirebaseConfig.defaultClubId,
         'orderId': order['id'],
       });
