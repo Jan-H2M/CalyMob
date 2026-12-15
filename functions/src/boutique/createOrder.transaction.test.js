@@ -268,6 +268,21 @@ describe('createBoutiqueOrder callable transaction', () => {
     expect(order.items[0].fulfillmentStatus).toBe('awaiting_restock');
   });
 
+  test('digital delivery does not reserve a physical piece', async () => {
+    const state = seed();
+    state[productPath].inventoryMode = 'preorder';
+    state[productPath].autoReservePhysicalStock = true;
+    state[productPath].deliveryModes = ['digital', 'pool_pickup'];
+    const path = `clubs/${clubId}/boutique_physical_stock_units/ready`;
+    state[path] = { productId: 'product-1', variantId: 'size-m', destination: 'free', saleStatus: 'sale_ready',
+      finish: 'not_required_reviewed', requiresEmbroidery: false, location: 'Geoffroy', history: [] };
+    const db = new MemoryFirestore(state);
+    await run(db, request({ items: [{ productId: 'product-1', variantId: 'size-m', qty: 1, deliveryMode: 'digital' }] }));
+    const order = [...db.docs.entries()].find(([key]) => /\/orders\//.test(key))[1];
+    expect(order.items[0].physicalStockUnitIds).toBeUndefined();
+    expect(db.docs.get(path).destination).toBe('free');
+  });
+
   test.each([false, true])('cancellation handles a reserved piece with transport active = %s', async (transportActive) => {
     const state = seed();
     state[productPath].inventoryMode = 'preorder';

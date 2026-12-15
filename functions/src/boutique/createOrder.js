@@ -743,7 +743,7 @@ async function createBoutiqueOrderHandler(request, dependencies = {}) {
 
           const lineId = createUuid();
           let selectedPhysicalUnits = [];
-          if (inventoryMode === 'preorder' && product.autoReservePhysicalStock === true
+          if (inventoryMode === 'preorder' && deliveryMode !== 'digital' && product.autoReservePhysicalStock === true
               && product.embroidery?.enabled !== true && !customizations) {
             let available = physicalStockCache.get(productId);
             if (!available) {
