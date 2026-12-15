@@ -1,6 +1,7 @@
 import '../support/isolated_dev_app.dart';
 import '../support/wiki_dev_scenarios.dart';
 import 'package:calymob/theme/app_appearance.dart';
+import 'package:calymob/widgets/boutique/boutique_current_payment_panel.dart';
 import 'package:calymob/widgets/epc_qr_code_widget.dart';
 import 'package:calymob/widgets/operation_unregister_button.dart';
 import 'package:calymob/widgets/event_payment_options_dialog.dart';
@@ -9,6 +10,7 @@ import 'package:firebase_core/firebase_core.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:intl/date_symbol_data_local.dart';
+import 'package:shared_preferences/shared_preferences.dart';
 
 void main() {
   Future<void> selectScenario(WidgetTester tester, String label) async {
@@ -86,6 +88,121 @@ void main() {
                 BigInt.from(97),
             isNot(BigInt.one));
         expect(find.text('Données de paiement invalides'), findsNothing);
+      }
+      expect(Firebase.apps, isEmpty);
+      expect(tester.takeException(), isNull);
+    });
+  }
+
+  // Member journey: Boutique and material loans. These scenes restore a cart
+  // from local storage first, so they need several frames to settle.
+  const boutiqueExpectations = {
+    WikiScenario.boutiqueMenu: [
+      'Produits',
+      'Ma cotisation',
+      'Mon matériel emprunté',
+      'Mon panier',
+      'Mes commandes',
+    ],
+    WikiScenario.productDetail: [
+      'Détail produit',
+      'T-shirt club Calypso',
+      'Choisir une taille',
+      'Livraison',
+    ],
+    WikiScenario.productSoldOut: [
+      'Casquette club Calypso',
+      'Rupture de stock',
+    ],
+    WikiScenario.cart: [
+      'Panier',
+      'T-shirt club Calypso',
+      'Sweat à capuche Calypso',
+      'Payer',
+    ],
+    WikiScenario.checkout: [
+      'Validation',
+      'Acheteur',
+      'Membre Test Alpha',
+      'Adresse postale',
+      'Articles',
+    ],
+    WikiScenario.orderCreated: [
+      'Commande créée',
+      'Votre commande est bien enregistrée',
+      'BTQ-2027-0001',
+      'Paiement actuel',
+      'Ouvrir le QR en grand',
+    ],
+    WikiScenario.paymentQr: [
+      'Paiement actuel',
+      'Ouvrir le QR en grand',
+      'Copier l’IBAN',
+    ],
+    WikiScenario.loanRequestForm: ['Demande de pret', 'Bouteille', 'Gilet'],
+  };
+  for (final entry in boutiqueExpectations.entries) {
+    testWidgets('${entry.key.id} opens at phone size without Firebase',
+        (tester) async {
+      SharedPreferences.setMockInitialValues({});
+      tester.view.physicalSize = const Size(1170, 2532);
+      tester.view.devicePixelRatio = 3;
+      addTearDown(tester.view.resetPhysicalSize);
+      addTearDown(tester.view.resetDevicePixelRatio);
+      // The widget-test Ahem font is wider than Roboto in the release lab.
+      tester.platformDispatcher.textScaleFactorTestValue = 0.85;
+      addTearDown(tester.platformDispatcher.clearTextScaleFactorTestValue);
+
+      await tester.pumpWidget(WikiDevApp(scenario: entry.key));
+      for (var frame = 0; frame < 12; frame++) {
+        await tester.pump(const Duration(milliseconds: 100));
+      }
+
+      final app = tester.widget<MaterialApp>(find.byType(MaterialApp));
+      expect(app.theme, same(calyMobTheme));
+      expect(app.locale, calyMobLocale);
+      expect(find.byKey(const Key('dev-scenario-picker')), findsNothing);
+      expect(
+          find.textContaining(RegExp('DEV isolé|FICTIF', caseSensitive: false)),
+          findsNothing);
+      expect(find.text('Données de paiement invalides'), findsNothing);
+      for (final expected in entry.value) {
+        expect(find.text(expected), findsAtLeastNWidgets(1),
+            reason: '${entry.key.id}: $expected');
+      }
+      if (entry.key == WikiScenario.cart) {
+        // 18,00 + 45,00 + 4,50 postage.
+        expect(find.textContaining('67,50'), findsWidgets);
+      }
+      if (entry.key == WikiScenario.productSoldOut) {
+        // FilledButton.icon builds a private subclass: match by type test.
+        final button = tester.widget<FilledButton>(
+          find.byWidgetPredicate((widget) => widget is FilledButton),
+        );
+        expect(button.onPressed, isNull);
+      }
+      if (entry.key == WikiScenario.orderCreated ||
+          entry.key == WikiScenario.paymentQr) {
+        // Only the EPC QR of an account that cannot receive money is shown.
+        final panel = tester.widget<BoutiqueCurrentPaymentPanel>(
+          find.byType(BoutiqueCurrentPaymentPanel),
+        );
+        expect(panel.watchOrder, isNull);
+        expect(find.textContaining('IBAN : BE00000000000000'), findsOneWidget);
+        expect(find.textContaining('Montant à payer : 67,50'), findsOneWidget);
+        // ISO 13616: the all-zero account has an invalid checksum.
+        const iban = 'BE00000000000000';
+        expect(
+          BigInt.parse('${iban.substring(4)}1114${iban.substring(2, 4)}') %
+              BigInt.from(97),
+          isNot(BigInt.one),
+        );
+      }
+      if (entry.key == WikiScenario.checkout) {
+        // Revalidation finds nothing to correct, and no payment dialog covers
+        // the screen because a parcel needs a postal address first.
+        expect(find.byType(SnackBar), findsNothing);
+        expect(find.byType(AlertDialog), findsNothing);
       }
       expect(Firebase.apps, isEmpty);
       expect(tester.takeException(), isNull);

@@ -1,4 +1,5 @@
 import 'package:calymob/models/activity_item.dart';
+import 'package:calymob/models/boutique/boutique_product.dart';
 import 'package:calymob/models/dive_location.dart';
 import 'package:calymob/models/event_message.dart';
 import 'package:calymob/models/exercice_lifras.dart';
@@ -9,23 +10,37 @@ import 'package:calymob/models/participant_operation.dart';
 import 'package:calymob/models/tariff.dart';
 import 'package:calymob/providers/activity_provider.dart';
 import 'package:calymob/providers/auth_provider.dart';
+import 'package:calymob/providers/boutique_cart_provider.dart';
 import 'package:calymob/providers/event_message_provider.dart';
 import 'package:calymob/providers/member_provider.dart';
 import 'package:calymob/providers/operation_provider.dart';
 import 'package:calymob/providers/unread_count_provider.dart';
+import 'package:calymob/screens/boutique/boutique_cart_screen.dart';
+import 'package:calymob/screens/boutique/boutique_checkout_screen.dart';
+import 'package:calymob/screens/boutique/boutique_order_confirmation_screen.dart';
+import 'package:calymob/screens/boutique/boutique_product_detail_screen.dart';
+import 'package:calymob/screens/boutique/boutique_screen.dart';
 import 'package:calymob/screens/operations/operation_detail_screen.dart';
 import 'package:calymob/screens/operations/operations_list_screen.dart';
+import 'package:calymob/screens/stock/material_returns_screen.dart';
+import 'package:calymob/services/boutique/boutique_access_service.dart';
+import 'package:calymob/services/boutique/boutique_service.dart';
 import 'package:calymob/services/dive_location_service.dart';
 import 'package:calymob/services/lifras_service.dart';
+import 'package:calymob/services/material_return_service.dart';
 import 'package:calymob/services/member_observation_service.dart';
 import 'package:calymob/services/operation_service.dart';
 import 'package:calymob/services/profile_service.dart';
 import 'package:calymob/theme/app_appearance.dart';
+import 'package:calymob/widgets/boutique/boutique_current_payment_panel.dart';
 import 'package:calymob/widgets/event_payment_options_dialog.dart';
+import 'package:calymob/widgets/ocean/ocean_gradient_background.dart';
 import 'package:calymob/widgets/participant_payment_card.dart';
 import 'package:firebase_auth/firebase_auth.dart' show User;
 import 'package:flutter/material.dart';
 import 'package:provider/provider.dart';
+
+import 'loan_liability_dev_scenario.dart' show FictionalLoanRequestStore;
 
 enum WikiScenario {
   eventDetail('wiki-evenement-detail'),
@@ -33,7 +48,16 @@ enum WikiScenario {
   paymentOptions('wiki-paiement-choix'),
   bankTransfer('wiki-paiement-virement'),
   registrationStatus('wiki-inscription-statut'),
-  eventList('wiki-evenements-liste');
+  eventList('wiki-evenements-liste'),
+  // Member journey: Boutique and material loans.
+  boutiqueMenu('wiki-membre-boutique-menu'),
+  productDetail('wiki-membre-produit-detail'),
+  productSoldOut('wiki-membre-produit-rupture'),
+  cart('wiki-membre-panier'),
+  checkout('wiki-membre-validation'),
+  orderCreated('wiki-membre-commande-creee'),
+  paymentQr('wiki-membre-paiement-qr'),
+  loanRequestForm('wiki-membre-demande-formulaire');
 
   const WikiScenario(this.id);
 
@@ -45,6 +69,8 @@ enum WikiScenario {
     }
     return null;
   }
+
+  bool get isBoutiqueJourney => index >= boutiqueMenu.index;
 }
 
 const _clubId = 'wiki-club';
@@ -222,10 +248,12 @@ class WikiDevApp extends StatelessWidget {
         supportedLocales: const [calyMobLocale],
         locale: calyMobLocale,
         theme: calyMobTheme,
-        home: _WikiScene(
-          scenario: scenario,
-          fixture: _WikiFixture(reference ?? DateTime(2027, 3, 15, 9)),
-        ),
+        home: scenario.isBoutiqueJourney
+            ? _WikiBoutiqueScene(scenario: scenario)
+            : _WikiScene(
+                scenario: scenario,
+                fixture: _WikiFixture(reference ?? DateTime(2027, 3, 15, 9)),
+              ),
       );
 }
 
@@ -546,4 +574,348 @@ class _WikiUnread extends _FixtureNotifier implements UnreadCountProvider {
 
   @override
   int eventUnreadFor(String operationId) => 0;
+}
+
+// ---------------------------------------------------------------------------
+// Member journey: Boutique and material loans. Fictional, in-memory data only.
+// Payment is the EPC QR of an account that cannot receive money.
+// ---------------------------------------------------------------------------
+
+const _boutiqueMemberId = 'wiki-membre-test-alpha';
+const _boutiqueMemberName = 'Membre Test Alpha';
+const _boutiqueMemberEmail = 'membre.test.alpha@example.org';
+const _orderId = 'wiki-commande-0001';
+const _orderNumber = 'BTQ-2027-0001';
+
+class _WikiBoutiqueCatalogue {
+  static const _supplier = 'wiki-fournisseur';
+
+  static BoutiqueProduct _product({
+    required String id,
+    required String name,
+    required String description,
+    required BoutiqueProductCategory category,
+    required double price,
+    required List<(String, int)> sizes,
+    List<BoutiqueDeliveryMode> modes = const [BoutiqueDeliveryMode.poolPickup],
+    Map<BoutiqueDeliveryMode, double> surcharges = const {},
+  }) =>
+      BoutiqueProduct(
+        id: id,
+        name: name,
+        description: description,
+        category: category,
+        supplierId: _supplier,
+        // No image URL: the lab refuses every request outside its own origin.
+        images: const [],
+        pricing: BoutiquePrice(salePrice: price, currency: 'EUR'),
+        inventoryMode: BoutiqueInventoryMode.tracked,
+        variants: [
+          for (final (label, stock) in sizes)
+            BoutiqueVariant(
+              id: '$id-${label.toLowerCase()}',
+              label: label,
+              attributes: {'taille': label},
+              stockCount: stock,
+              allowBackorder: false,
+            ),
+        ],
+        deliveryModes: modes,
+        deliverySurcharges: surcharges,
+        visibility: 'published',
+      );
+
+  static final shirt = _product(
+    id: 'wiki-tshirt',
+    name: 'T-shirt club Calypso',
+    description: 'T-shirt en coton avec le logo du club. Coupe unisexe.',
+    category: BoutiqueProductCategory.vetements,
+    price: 18,
+    sizes: const [('S', 8), ('M', 12), ('L', 5), ('XL', 2)],
+    modes: const [BoutiqueDeliveryMode.poolPickup, BoutiqueDeliveryMode.post],
+    surcharges: const {BoutiqueDeliveryMode.post: 4.5},
+  );
+
+  static final sweat = _product(
+    id: 'wiki-sweat',
+    name: 'Sweat à capuche Calypso',
+    description: 'Sweat chaud pour les sorties en bord de carrière.',
+    category: BoutiqueProductCategory.vetements,
+    price: 45,
+    sizes: const [('M', 6), ('L', 4)],
+    modes: const [BoutiqueDeliveryMode.poolPickup, BoutiqueDeliveryMode.post],
+    surcharges: const {BoutiqueDeliveryMode.post: 4.5},
+  );
+
+  // A single variant is selected automatically and shows the sold-out line.
+  static final cap = _product(
+    id: 'wiki-casquette',
+    name: 'Casquette club Calypso',
+    description: 'Casquette réglable brodée aux couleurs du club.',
+    category: BoutiqueProductCategory.accessoiresClub,
+    price: 12,
+    sizes: const [('Taille unique', 0)],
+  );
+
+  static final all = [shirt, sweat, cap];
+
+  /// Same key and prices as the product screen, so that checkout revalidation
+  /// finds nothing to correct.
+  static BoutiqueCartItem line(
+    BoutiqueProduct product,
+    String variantLabel,
+    BoutiqueDeliveryMode mode,
+    int qty,
+  ) {
+    final variant = product.variants.firstWhere((v) => v.label == variantLabel);
+    final wire = boutiqueDeliveryModeWireValue(mode);
+    return BoutiqueCartItem(
+      key: boutiqueCartKey(
+        productId: product.id,
+        variantId: variant.id,
+        deliveryMode: wire,
+        personalization: const {},
+      ),
+      productId: product.id,
+      productName: product.name,
+      supplierId: product.supplierId,
+      variantId: variant.id,
+      variantLabel: variant.label,
+      deliveryMode: wire,
+      deliveryLabel: boutiqueDeliveryModeLabel(mode),
+      qty: qty,
+      unitPrice: product.priceForVariant(variant),
+      deliverySurcharge: product.deliverySurcharges[mode] ?? 0,
+      personalization: const {},
+    );
+  }
+
+  static List<BoutiqueCartItem> get cartLines => [
+        line(shirt, 'M', BoutiqueDeliveryMode.poolPickup, 1),
+        line(sweat, 'L', BoutiqueDeliveryMode.post, 1),
+      ];
+
+  static double get cartTotal =>
+      cartLines.fold(0, (sum, item) => sum + item.lineTotal);
+
+  /// The server snapshot that the payment panel renders. Its EPC payload has
+  /// the eleven lines the panel checks: the account is an invalid, all-zero IBAN.
+  static Map<String, dynamic> get payment {
+    final amount = cartTotal;
+    const beneficiary = 'Club de plongée Calypso';
+    return {
+      'requestId': 'wiki-demande-1',
+      'revision': 'wiki-revision-1',
+      'kind': 'initial',
+      'presentation': 'bank',
+      'amount': amount,
+      'orderTotal': amount,
+      'receivedAmount': 0,
+      'reportedAmount': 0,
+      'communication': _orderNumber,
+      'iban': _nonPayableIban,
+      'beneficiary': beneficiary,
+      'epcPayload': [
+        'BCD',
+        '002',
+        '1',
+        'SCT',
+        '',
+        beneficiary,
+        _nonPayableIban,
+        'EUR${amount.toStringAsFixed(2)}',
+        '',
+        '',
+        _orderNumber,
+      ].join('\n'),
+    };
+  }
+}
+
+class _WikiBoutiqueScene extends StatefulWidget {
+  const _WikiBoutiqueScene({required this.scenario});
+
+  final WikiScenario scenario;
+
+  @override
+  State<_WikiBoutiqueScene> createState() => _WikiBoutiqueSceneState();
+}
+
+class _WikiBoutiqueSceneState extends State<_WikiBoutiqueScene> {
+  final _panelKey = GlobalKey();
+  final _cart =
+      BoutiqueCartProvider(authStateChanges: const Stream<User?>.empty());
+  bool _ready = false;
+
+  bool get _withCart => const {
+        WikiScenario.cart,
+        WikiScenario.checkout,
+      }.contains(widget.scenario);
+
+  @override
+  void initState() {
+    super.initState();
+    _prepare();
+  }
+
+  Future<void> _prepare() async {
+    // The provider restores its lines from local storage asynchronously.
+    // Changing it earlier would let the restore add the same lines twice.
+    while (!_cart.loaded) {
+      await Future<void>.delayed(const Duration(milliseconds: 10));
+      if (!mounted) return;
+    }
+    await _cart.clear();
+    if (_withCart) {
+      for (final line in _WikiBoutiqueCatalogue.cartLines) {
+        await _cart.addItem(line);
+      }
+    }
+    if (!mounted) return;
+    setState(() => _ready = true);
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (!mounted) return;
+      if (widget.scenario == WikiScenario.loanRequestForm) {
+        showMaterialLoanRequestForm(
+          context: context,
+          // Reads and writes nothing: the capture only opens the form.
+          service:
+              MaterialReturnService(firestore: FictionalLoanRequestStore()),
+          clubId: _clubId,
+          memberId: _boutiqueMemberId,
+          memberName: _boutiqueMemberName,
+          memberEmail: _boutiqueMemberEmail,
+        );
+      }
+      if (widget.scenario == WikiScenario.paymentQr) _scrollToPayment();
+    });
+  }
+
+  // The panel loads its snapshot a moment after the first frame.
+  Future<void> _scrollToPayment() async {
+    await Future<void>.delayed(const Duration(milliseconds: 150));
+    final panel = _panelKey.currentContext;
+    if (!mounted || panel == null) return;
+    await Scrollable.ensureVisible(panel);
+  }
+
+  @override
+  void dispose() {
+    _cart.dispose();
+    super.dispose();
+  }
+
+  Widget _screen() => switch (widget.scenario) {
+        WikiScenario.boutiqueMenu => BoutiqueScreen(
+            accessService: _WikiBoutiqueAccess(),
+            clubId: _clubId,
+          ),
+        WikiScenario.productDetail =>
+          BoutiqueProductDetailScreen(product: _WikiBoutiqueCatalogue.shirt),
+        WikiScenario.productSoldOut =>
+          BoutiqueProductDetailScreen(product: _WikiBoutiqueCatalogue.cap),
+        WikiScenario.cart => const BoutiqueCartScreen(),
+        WikiScenario.checkout => BoutiqueCheckoutScreen(
+            boutiqueService: _WikiBoutiqueService(_WikiBoutiqueCatalogue.all),
+          ),
+        WikiScenario.orderCreated ||
+        WikiScenario.paymentQr =>
+          BoutiqueOrderConfirmationScreen(
+            orderId: _orderId,
+            orderNumber: _orderNumber,
+            ogmDisplay: _orderNumber,
+            iban: _nonPayableIban,
+            beneficiary: 'Club de plongée Calypso',
+            amount: _WikiBoutiqueCatalogue.cartTotal,
+            paymentPanelBuilder: (orderId, showQr) => KeyedSubtree(
+              key: _panelKey,
+              child: BoutiqueCurrentPaymentPanel(
+                orderId: orderId,
+                showQr: showQr,
+                // No stream: the panel shows exactly this snapshot.
+                loadPayment: () async => _WikiBoutiqueCatalogue.payment,
+              ),
+            ),
+          ),
+        WikiScenario.loanRequestForm => const Scaffold(
+            body: OceanGradientBackground(
+              creatures: CreatureSet.bubbles,
+              child: SizedBox.expand(),
+            ),
+          ),
+        _ => throw StateError('Not a Boutique scenario: ${widget.scenario.id}'),
+      };
+
+  @override
+  Widget build(BuildContext context) {
+    if (!_ready) return const Scaffold();
+    return MultiProvider(
+      providers: [
+        ChangeNotifierProvider<AuthProvider>(
+            create: (_) => _WikiBoutiqueAuth()),
+        ChangeNotifierProvider<MemberProvider>(
+            create: (_) => _WikiBoutiqueMember()),
+        ChangeNotifierProvider<BoutiqueCartProvider>.value(value: _cart),
+      ],
+      // Capture-only: no route or action may leave this screen. Modal routes
+      // sit above this subtree and keep their regular controls.
+      child: ExcludeFocus(child: IgnorePointer(child: _screen())),
+    );
+  }
+}
+
+class _WikiBoutiqueUser extends _Fixture implements User {
+  @override
+  String get uid => _boutiqueMemberId;
+
+  @override
+  String get email => _boutiqueMemberEmail;
+}
+
+class _WikiBoutiqueAuth extends _FixtureNotifier implements AuthProvider {
+  @override
+  User get currentUser => _WikiBoutiqueUser();
+
+  @override
+  bool get isLoading => false;
+}
+
+class _WikiBoutiqueMember extends _FixtureNotifier implements MemberProvider {
+  @override
+  String get displayName => _boutiqueMemberName;
+
+  @override
+  String? get email => _boutiqueMemberEmail;
+}
+
+/// An ordinary active member: every member section is open, nothing else.
+class _WikiBoutiqueAccess extends _Fixture implements BoutiqueAccessService {
+  @override
+  Stream<BoutiqueAccessState> watchBoutiqueAccess({
+    required String clubId,
+    required String userId,
+  }) =>
+      Stream.value(
+        const BoutiqueAccessState(
+          canAccess: true,
+          visibility: {
+            'produits': 'tous',
+            'panier': 'tous',
+            'commandes': 'tous',
+            'cotisation': 'tous',
+            'pretsMateriel': 'tous',
+          },
+          member: {'member_status': 'active', 'clubStatuten': <String>[]},
+        ),
+      );
+}
+
+class _WikiBoutiqueService extends _Fixture implements BoutiqueService {
+  _WikiBoutiqueService(this.products);
+
+  final List<BoutiqueProduct> products;
+
+  @override
+  Stream<List<BoutiqueProduct>> watchPublishedProducts(String clubId) =>
+      Stream.value(products);
 }
