@@ -753,7 +753,8 @@ async function createBoutiqueOrderHandler(request, dependencies = {}) {
               available = stockSnapshot.docs.map((snapshot) => ({ ref: snapshot.ref, data: snapshot.data() }));
               physicalStockCache.set(productId, available);
             }
-            selectedPhysicalUnits = available.filter(({ data }) => data.variantId === variantId
+            selectedPhysicalUnits = available.filter(({ ref, data }) => /^[A-Za-z0-9_-]{1,128}$/.test(ref.id)
+              && data.variantId === variantId
               && data.destination === 'free' && data.saleStatus === 'sale_ready'
               && data.finish === 'not_required_reviewed' && data.requiresEmbroidery === false
               && typeof data.location === 'string' && data.location.trim()
