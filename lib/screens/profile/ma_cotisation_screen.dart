@@ -26,12 +26,34 @@ class MaCotisationScreen extends StatefulWidget {
   State<MaCotisationScreen> createState() => _MaCotisationScreenState();
 }
 
-class _MaCotisationScreenState extends State<MaCotisationScreen> {
+class _MaCotisationScreenState extends State<MaCotisationScreen>
+    with WidgetsBindingObserver {
   final CotisationService _service = CotisationService();
   final ProfileService _profileService = ProfileService();
   bool _creating = false;
+  String? _selectedTariffCode;
+  (String, String)? _selectionContext;
   (String, String)? _paymentOptionsKey;
   Future<CotisationPaymentOptions>? _paymentOptions;
+
+  @override
+  void initState() {
+    super.initState();
+    WidgetsBinding.instance.addObserver(this);
+  }
+
+  @override
+  void dispose() {
+    WidgetsBinding.instance.removeObserver(this);
+    super.dispose();
+  }
+
+  @override
+  void didChangeAppLifecycleState(AppLifecycleState state) {
+    if (state == AppLifecycleState.resumed && mounted) {
+      setState(() => _paymentOptionsKey = null);
+    }
+  }
 
   @override
   Widget build(BuildContext context) {
@@ -156,7 +178,12 @@ class _MaCotisationScreenState extends State<MaCotisationScreen> {
                         'Impossible de vérifier votre période. Ouvrez à nouveau cet écran.',
                   );
                 }
-                return _buildContent(profile, season, activePayments, options);
+                final mergedPayments = {
+                  for (final payment in options.legacyPayments)
+                    payment.id: payment,
+                  for (final payment in activePayments) payment.id: payment,
+                }.values.toList();
+                return _buildContent(profile, season, mergedPayments, options);
               },
             );
           },
@@ -171,39 +198,92 @@ class _MaCotisationScreenState extends State<MaCotisationScreen> {
     List<CotisationPayment> payments,
     CotisationPaymentOptions options,
   ) {
+    final selectionContext = (profile.id, season.id);
+    if (_selectionContext != selectionContext) {
+      _selectionContext = selectionContext;
+      _selectedTariffCode = null;
+    }
     final period = options.period;
     final formatter = NumberFormat.currency(
       locale: 'fr_BE',
       symbol: '€',
       decimalDigits: 2,
     );
+    final currentCode = profile.membershipCategoryCode ?? '';
+    final allowedCodes = selectableMembershipCategories(currentCode);
+    final selectedPayments =
+        payments.where((payment) => payment.period == period).toList();
+    final pending = selectedPayments
+        .where((payment) => payment.status == 'awaiting_payment')
+        .toList();
+    final pendingCode =
+        pending.length == 1 && allowedCodes.contains(pending.first.tariffCode)
+            ? pending.first.tariffCode
+            : null;
+    final selectedCode = allowedCodes.contains(_selectedTariffCode)
+        ? _selectedTariffCode!
+        : pendingCode ?? currentCode;
     final tariff = season.tariffs.firstWhere(
-      (entry) => entry.code == profile.membershipCategoryCode,
+      (entry) => entry.code == selectedCode,
       orElse: () => const MembershipTariff(id: '', code: '', label: ''),
     );
-    final targetValidity = _targetValidityUntil(season, period);
-    final selectedPayments =
-        payments.where((payment) => payment.period == period);
-    final paidForPeriod =
-        selectedPayments.any((payment) => payment.status == 'paid');
+    final choices = season.tariffs
+        .where((entry) =>
+            allowedCodes.contains(entry.code) &&
+            entry.label.isNotEmpty &&
+            (entry.code == currentCode ||
+                (entry.priceForPeriod(period) ?? 0) > 0))
+        .toList();
+    final changingTariff = selectedCode != currentCode;
+    final paid =
+        selectedPayments.where((payment) => payment.status == 'paid').toList();
+    final paidForPeriod = paid.isNotEmpty;
     final seasonPaid = payments.any((payment) => payment.status == 'paid');
-    final alreadyCovered = options.alreadyCovered ||
+    final targetValidity = _targetValidityUntil(season, period);
+    final covered = options.alreadyCovered ||
         seasonPaid ||
         (profile.cotisationValidite != null &&
-            !_dateOnly(profile.cotisationValidite!).isBefore(
-              _dateOnly(targetValidity),
-            ));
-    final pending = selectedPayments
-        .where((payment) => payment.status == 'awaiting_payment');
+            !_dateOnly(profile.cotisationValidite!)
+                .isBefore(_dateOnly(targetValidity)));
+    final fullPrice = tariff.priceForPeriod(period);
+    final paidCents = paid.fold<int>(
+        0, (sum, payment) => sum + (payment.amount * 100).round());
+    final outstanding = fullPrice == null
+        ? null
+        : ((fullPrice * 100).round() - paidCents) / 100;
+    final needsSupplement = paid.isNotEmpty &&
+        paid.any((p) => p.tariffCode != selectedCode) &&
+        outstanding != null &&
+        outstanding > 0;
+    final paidForSelected = paid.any((p) => p.tariffCode == selectedCode);
+    final priceChanged =
+        paidForSelected && outstanding != null && outstanding != 0;
+    final alreadyCovered =
+        covered && !changingTariff && !needsSupplement && !priceChanged;
+    final unknownPaidAmount = priceChanged ||
+        (!alreadyCovered &&
+            covered &&
+            (paid.isEmpty ||
+                paid.any((p) =>
+                    p.amount <= 0 ||
+                    p.bankTransactionId == null ||
+                    p.bankTransactionId!.isEmpty)));
     final hasPendingConflict = options.hasPendingConflict ||
         pending.length > 1 ||
         payments.any((payment) =>
             payment.status == 'awaiting_payment' && payment.period != period);
+    final replacing =
+        pending.length == 1 && pending.first.tariffCode != selectedCode;
     final visiblePayment =
-        alreadyCovered || hasPendingConflict || pending.isEmpty
+        alreadyCovered || hasPendingConflict || pending.isEmpty || replacing
             ? null
             : pending.first;
-    final price = visiblePayment?.amount ?? tariff.priceForPeriod(period);
+    final calculatedPrice = visiblePayment?.amount ?? outstanding;
+    final price = unknownPaidAmount
+        ? null
+        : calculatedPrice == null
+            ? null
+            : (calculatedPrice < 0 ? 0.0 : calculatedPrice);
     final isOpen = season.paymentStatus == 'open';
     final tariffReady =
         isOpen && tariff.code.isNotEmpty && price != null && price > 0;
@@ -211,17 +291,25 @@ class _MaCotisationScreenState extends State<MaCotisationScreen> {
         tariffReady && visiblePayment?.status == 'awaiting_payment';
     final canCreatePayment = tariffReady &&
         !alreadyCovered &&
+        !unknownPaidAmount &&
         !hasPendingConflict &&
         !canSendPaymentEmail;
-    final showPaymentButton =
-        tariffReady && !alreadyCovered && !hasPendingConflict;
+    final canCancelPending =
+        alreadyCovered && pending.isNotEmpty && !hasPendingConflict;
+    final showPaymentButton = canCancelPending ||
+        (tariffReady &&
+            !alreadyCovered &&
+            !unknownPaidAmount &&
+            !hasPendingConflict);
     final paymentButtonLabel = _creating
         ? 'Envoi...'
-        : canSendPaymentEmail
-            ? visiblePayment?.emailSentAt == null
-                ? 'Envoyer l’email de paiement'
-                : 'Renvoyer l’email de paiement'
-            : 'Payer ma cotisation';
+        : canCancelPending
+            ? 'Confirmer ce type'
+            : canSendPaymentEmail
+                ? visiblePayment?.emailSentAt == null
+                    ? 'Envoyer l’email de paiement'
+                    : 'Renvoyer l’email de paiement'
+                : 'Payer ma cotisation';
 
     return ListView(
       padding: const EdgeInsets.fromLTRB(16, 16, 16, 28),
@@ -252,6 +340,47 @@ class _MaCotisationScreenState extends State<MaCotisationScreen> {
                 ),
                 const SizedBox(height: 18),
                 _InfoLine(label: 'Type de membre', value: tariff.label),
+                if (choices.any((choice) => choice.code != selectedCode))
+                  Align(
+                    alignment: Alignment.centerLeft,
+                    child: TextButton.icon(
+                      onPressed: _creating
+                          ? null
+                          : () async {
+                              final selected =
+                                  await showModalBottomSheet<String>(
+                                context: context,
+                                builder: (context) => SafeArea(
+                                  child: ListView(
+                                    shrinkWrap: true,
+                                    children: [
+                                      const ListTile(
+                                          title: Text(
+                                              'Choisir un type de membre',
+                                              style: TextStyle(
+                                                  fontWeight:
+                                                      FontWeight.bold))),
+                                      ...choices.map((option) => ListTile(
+                                            title: Text(option.label),
+                                            trailing:
+                                                option.code == selectedCode
+                                                    ? const Icon(Icons.check)
+                                                    : null,
+                                            onTap: () => Navigator.pop(
+                                                context, option.code),
+                                          )),
+                                    ],
+                                  ),
+                                ),
+                              );
+                              if (selected != null && mounted) {
+                                setState(() => _selectedTariffCode = selected);
+                              }
+                            },
+                      icon: const Icon(Icons.edit_outlined),
+                      label: const Text('Choisir un autre type'),
+                    ),
+                  ),
                 _InfoLine(label: 'Période', value: _periodLabel(period)),
                 if (profile.cotisationValidite != null)
                   _InfoLine(
@@ -259,10 +388,24 @@ class _MaCotisationScreenState extends State<MaCotisationScreen> {
                     value:
                         'valable jusqu’au ${DateFormat('dd/MM/yyyy').format(profile.cotisationValidite!)}',
                   ),
+                if (paidCents > 0 &&
+                    (changingTariff || needsSupplement) &&
+                    !unknownPaidAmount) ...[
+                  _InfoLine(
+                      label: 'Tarif choisi',
+                      value: fullPrice == null
+                          ? 'Non disponible'
+                          : formatter.format(fullPrice)),
+                  _InfoLine(
+                      label: 'Déjà payé',
+                      value: formatter.format(paidCents / 100)),
+                ],
                 _InfoLine(
-                  label: 'Montant',
+                  label: paidCents > 0 && (changingTariff || needsSupplement)
+                      ? 'Différence à payer'
+                      : 'Montant',
                   value: price == null
-                      ? 'Non disponible'
+                      ? (unknownPaidAmount ? 'À vérifier' : 'Non disponible')
                       : formatter.format(price),
                   highlight: true,
                 ),
@@ -276,6 +419,30 @@ class _MaCotisationScreenState extends State<MaCotisationScreen> {
                         .format(visiblePayment!.validityUntil!),
                   ),
                 const SizedBox(height: 18),
+                if (replacing || canCancelPending) ...[
+                  _StatusBox(
+                    color: const Color(0xFFFFF3E0),
+                    textColor: const Color(0xFFE65100),
+                    icon: Icons.warning_amber_outlined,
+                    title: canCancelPending
+                        ? 'Demande en attente'
+                        : 'Nouvelle demande de paiement',
+                    text: alreadyCovered
+                        ? 'Confirmez votre choix pour annuler la demande précédente. Ne payez pas son QR code.'
+                        : 'Utilisez uniquement le nouveau mail de paiement. Ne payez pas l’ancien QR code.',
+                  ),
+                  const SizedBox(height: 12),
+                ],
+                if (unknownPaidAmount) ...[
+                  const _StatusBox(
+                      color: Color(0xFFFFF3E0),
+                      textColor: Color(0xFFE65100),
+                      icon: Icons.warning_amber_outlined,
+                      title: 'Montant à vérifier',
+                      text:
+                          'Contactez le club pour vérifier le montant déjà payé.'),
+                  const SizedBox(height: 12),
+                ],
                 if (alreadyCovered) ...[
                   _StatusBox(
                     color: const Color(0xFFE8F5E9),
@@ -328,7 +495,8 @@ class _MaCotisationScreenState extends State<MaCotisationScreen> {
                     color: Color(0xFFFFEBEE),
                     textColor: Color(0xFFB71C1C),
                     icon: Icons.error_outline,
-                    text: 'Aucun montant n’est disponible pour votre période.',
+                    text:
+                        'Aucun montant à payer. Contactez le club pour vérifier votre changement de catégorie.',
                   )
                 else if (visiblePayment != null)
                   _PaymentQr(payment: visiblePayment, formatter: formatter),
@@ -350,6 +518,17 @@ class _MaCotisationScreenState extends State<MaCotisationScreen> {
                           ? () => _createPayment(
                                 period,
                                 season.id,
+                                selectedCode,
+                                observedPendingPaymentId:
+                                    pending.isEmpty ? null : pending.first.id,
+                                observedPaidPaymentIds: payments
+                                    .where((p) => p.status == 'paid')
+                                    .map((p) => p.id)
+                                    .toList(),
+                                expectedAmountCents: canCancelPending
+                                    ? 0
+                                    : (price! * 100).round(),
+                                cancelPending: canCancelPending,
                                 resendEmail: canSendPaymentEmail,
                               )
                           : null,
@@ -382,7 +561,12 @@ class _MaCotisationScreenState extends State<MaCotisationScreen> {
 
   Future<void> _createPayment(
     String period,
-    String seasonId, {
+    String seasonId,
+    String tariffCode, {
+    required String? observedPendingPaymentId,
+    required List<String> observedPaidPaymentIds,
+    required int expectedAmountCents,
+    bool cancelPending = false,
     bool resendEmail = false,
   }) async {
     setState(() => _creating = true);
@@ -391,15 +575,20 @@ class _MaCotisationScreenState extends State<MaCotisationScreen> {
         FirebaseConfig.defaultClubId,
         period: period,
         seasonId: seasonId,
+        tariffCode: tariffCode,
+        observedPendingPaymentId: observedPendingPaymentId,
+        observedPaidPaymentIds: observedPaidPaymentIds,
+        expectedAmountCents: expectedAmountCents,
+        cancelPending: cancelPending,
         resendEmail: resendEmail,
       );
       if (!mounted) return;
-      if (delivery == 'already_covered') {
-        setState(() => _paymentOptionsKey = null);
-      }
+      setState(() => _paymentOptionsKey = null);
       final message = switch (delivery) {
         'sent' => 'Email de paiement envoyé',
         'already_covered' => 'Aucun paiement nécessaire pour cette saison.',
+        'cancelled_pending' =>
+          'Demande précédente annulée. Ne payez pas son QR code.',
         'sending' => 'Envoi de l’email en cours.',
         _ => 'Les informations de paiement sont déjà disponibles.',
       };
@@ -408,6 +597,7 @@ class _MaCotisationScreenState extends State<MaCotisationScreen> {
       );
     } catch (error) {
       if (!mounted) return;
+      setState(() => _paymentOptionsKey = null);
       ScaffoldMessenger.of(context).showSnackBar(
         SnackBar(content: Text(_paymentErrorMessage(error))),
       );

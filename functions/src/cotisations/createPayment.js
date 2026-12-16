@@ -32,6 +32,17 @@ function resolveLifrasId(member, uid) {
   return `MID${String(uid || '').replace(/[^a-zA-Z0-9]/g, '').substring(0, 8).toUpperCase()}`;
 }
 
+const CATEGORY_PAIRS = [
+  ['membre_1ere', 'membre_2e'],
+  ['instructeur_oa', 'instructeur_2e'],
+];
+
+function maySelectTariff(current, requested) {
+  return current === requested || CATEGORY_PAIRS.some(
+    (pair) => pair.includes(current) && pair.includes(requested),
+  );
+}
+
 function resolvePrice(tariff, period) {
   return period === 'sept_dec' ? tariff.price_sept_dec : tariff.price_jan_dec;
 }
@@ -338,9 +349,14 @@ async function readSeasonPayments(payments, uid, seasonId, transaction) {
     transaction.get(payments.where('memberId', '==', uid)),
     transaction.get(payments.where('member_id', '==', uid)),
   ]);
-  return [...new Map([...current.docs, ...legacy.docs]
+  const records = [...new Map([...current.docs, ...legacy.docs]
     .map((payment) => [payment.id, payment])).values()]
     .filter((payment) => (payment.get('seasonId') || payment.get('season_id')) === seasonId);
+  if (records.some((payment) => (payment.get('memberId') && payment.get('memberId') !== uid) ||
+      (payment.get('member_id') && payment.get('member_id') !== uid))) {
+    throw new HttpsError('failed-precondition', 'Contactez le club pour vérifier les paiements déjà enregistrés.');
+  }
+  return records;
 }
 
 function isAlreadyCovered(member, validityUntil, seasonPayments) {
@@ -398,27 +414,127 @@ async function preparePayment(db, clubId, uid, requestData) {
     }
     const seasonPayments = await readSeasonPayments(payments, uid, seasonId, transaction);
     const validityUntil = resolveValidityUntil(startYear, period);
-    if (isAlreadyCovered(member, validityUntil, seasonPayments)) {
+    const explicitTariff = requestData?.tariffCode;
+    if (explicitTariff != null && (typeof explicitTariff !== 'string' || !explicitTariff.trim())) {
+      throw new HttpsError('invalid-argument', 'Type de membre invalide.');
+    }
+    const tariffCode = explicitTariff?.trim() || member.membership_category_code;
+    if (explicitTariff && !maySelectTariff(member.membership_category_code, tariffCode)) {
+      throw new HttpsError('permission-denied', 'Ce changement de catégorie n’est pas autorisé.');
+    }
+    if (!tariffCode) throw buildDomainError('MEMBERSHIP_CATEGORY_MISSING', 'Type de membre manquant');
+    const tariffs = Array.isArray(season.tariffs) ? season.tariffs : [];
+    const tariff = tariffs.find((entry) => entry?.code === tariffCode);
+    if (!tariff) throw buildDomainError('TARIFF_NOT_FOUND', 'Tarif de cotisation introuvable');
+    const fullAmount = resolvePrice(tariff, period);
+    if (!Number.isFinite(fullAmount) || fullAmount <= 0 || Math.abs(fullAmount * 100 - Math.round(fullAmount * 100)) > 1e-6) {
+      throw buildDomainError('TARIFF_UNAVAILABLE', 'Aucun montant disponible pour cette période');
+    }
+    const paid = seasonPayments.filter((payment) => payment.get('status') === 'paid');
+    const covered = isAlreadyCovered(member, validityUntil, seasonPayments);
+    if (!explicitTariff && covered) {
       return { response: { status: 'already_covered', emailDelivery: 'not_sent', period } };
     }
-
+    if (paid.some((payment) => payment.get('period') !== period ||
+        typeof payment.get('bank_transaction_id') !== 'string' || !payment.get('bank_transaction_id') ||
+        !Number.isFinite(payment.get('amount')) || payment.get('amount') <= 0)) {
+      throw new HttpsError('failed-precondition', 'Contactez le club pour vérifier les paiements déjà enregistrés.');
+    }
+    const receiptIds = paid.map((payment) => payment.get('bank_transaction_id'));
+    if (new Set(receiptIds).size !== receiptIds.length || receiptIds.some((id) => id.includes('/'))) {
+      throw new HttpsError('failed-precondition', 'Contactez le club pour vérifier les paiements déjà enregistrés.');
+    }
+    for (const payment of paid) {
+      const id = payment.get('bank_transaction_id');
+      const [legacyReceipt, canonicalReceipt] = await Promise.all([
+        transaction.get(clubRef.collection('transactions_bancaires').doc(id)),
+        transaction.get(clubRef.collection('bank_transactions').doc(id)),
+      ]);
+      if ([legacyReceipt, canonicalReceipt].some((receipt) => !receipt.exists ||
+          receipt.get('cotisation_payment_id') !== payment.id || receipt.get('devise') !== 'EUR' ||
+          (receipt.get('statut') && receipt.get('statut') !== 'accepte') ||
+          !Number.isFinite(receipt.get('montant')) ||
+          Math.round(receipt.get('montant') * 100) !== Math.round(payment.get('amount') * 100) ||
+          !Array.isArray(receipt.get('matched_entities')) ||
+          (receipt.get('matched_entities').length !== 1 ||
+            receipt.get('matched_entities')[0].entity_type !== 'member' || receipt.get('matched_entities')[0].entity_id !== uid))) {
+        throw new HttpsError('failed-precondition', 'Contactez le club pour vérifier les paiements déjà enregistrés.');
+      }
+    }
+    if (covered && paid.length === 0) {
+      if (tariffCode === member.membership_category_code) {
+        return { response: { status: 'already_covered', emailDelivery: 'not_sent', period } };
+      }
+      throw new HttpsError('failed-precondition', 'Contactez le club pour vérifier le montant déjà payé.');
+    }
+    const pending = seasonPayments.filter((payment) => payment.get('status') === 'awaiting_payment');
+    if (pendingConflict(pending, period)) {
+      throw new HttpsError('failed-precondition', 'Une demande de cotisation doit être vérifiée par le club.');
+    }
+    const paidCents = paid.reduce((sum, payment) => sum + Math.round(payment.get('amount') * 100), 0);
+    const amountCents = Math.round(fullAmount * 100) - paidCents;
+    const expectedPending = requestData?.observedPendingPaymentId;
+    if (Object.hasOwn(requestData || {}, 'observedPendingPaymentId') &&
+        expectedPending !== (pending[0]?.id || null)) {
+      throw new HttpsError('failed-precondition', 'La demande a changé. Vérifiez à nouveau les informations.');
+    }
+    if (Object.hasOwn(requestData || {}, 'observedPaidPaymentIds')) {
+      const observed = requestData.observedPaidPaymentIds;
+      const actual = paid.map((entry) => entry.id).sort();
+      if (!Array.isArray(observed) || observed.some((id) => typeof id !== 'string') ||
+          JSON.stringify([...observed].sort()) !== JSON.stringify(actual)) {
+        throw new HttpsError('failed-precondition', 'Les paiements ont changé. Vérifiez à nouveau les informations.');
+      }
+    }
+    const alreadyPaidThisCategory = paid.some((payment) => payment.get('tariff_code') === tariffCode);
+    if (requestData?.cancelPending === true) {
+      if (amountCents !== 0 || !alreadyPaidThisCategory || tariffCode !== member.membership_category_code) {
+        throw new HttpsError('failed-precondition', 'La demande ne peut pas être annulée. Contactez le club.');
+      }
+      const outstanding = pending[0];
+      if (outstanding) {
+        const now = admin.firestore.Timestamp.now();
+        if (outstanding.get('email_sending_until')?.toMillis() > now.toMillis()) {
+          throw new HttpsError('unavailable', 'Un email est en cours d’envoi. Réessayez dans quelques instants.');
+        }
+        transaction.update(outstanding.ref, { status: 'superseded', superseded_by: null, updated_at: now });
+        return { response: { status: 'cancelled_pending', emailDelivery: 'not_sent', period } };
+      }
+      return { response: { status: 'already_covered', emailDelivery: 'not_sent', period } };
+    }
+    if (amountCents <= 0 || (paid.length > 0 && alreadyPaidThisCategory)) {
+      if (amountCents === 0 && alreadyPaidThisCategory && !pending.length) {
+        return { response: { status: 'already_covered', emailDelivery: 'not_sent', period } };
+      }
+      throw new HttpsError('failed-precondition', 'Contactez le club pour examiner votre changement de catégorie.');
+    }
+    if (Object.hasOwn(requestData || {}, 'expectedAmountCents') && requestData.expectedAmountCents !== amountCents) {
+      throw new HttpsError('failed-precondition', 'Le montant a changé. Vérifiez à nouveau les informations.');
+    }
+    const amount = amountCents / 100;
     if (season.payment_status !== 'open') {
       throw buildDomainError('COTISATION_CLOSED',
         season.payment_message || 'Les cotisations ne sont pas ouvertes pour le moment.');
     }
     const obligationId = crypto.createHash('sha256')
       .update(JSON.stringify([clubId, uid, seasonId, period])).digest('hex').toUpperCase();
-    const pending = seasonPayments.filter((payment) => payment.get('status') === 'awaiting_payment');
-    if (pendingConflict(pending, period)) {
-      throw new HttpsError('failed-precondition', 'Une demande de cotisation doit être vérifiée par le club.');
-    }
-    const existing = pending[0] || await transaction.get(payments.doc(obligationId));
-    const paymentRef = existing.ref;
+    const oldPayment = pending[0];
     const now = admin.firestore.Timestamp.now();
     const emailClaimUntil = admin.firestore.Timestamp.fromMillis(now.toMillis() + EMAIL_CLAIM_MS);
     const displayName = resolveDisplayName(member);
-    if (existing.exists && existing.get('status') === 'awaiting_payment') {
+    const replacing = oldPayment && explicitTariff && oldPayment.get('tariff_code') !== tariffCode;
+    if (replacing && oldPayment.get('email_sending_until')?.toMillis() > now.toMillis()) {
+      throw new HttpsError('unavailable', 'Un email est en cours d’envoi. Réessayez dans quelques instants.');
+    }
+    const existing = replacing ? null : (oldPayment || await transaction.get(payments.doc(obligationId)));
+    if (existing?.exists && existing.get('status') === 'awaiting_payment') {
       const data = existing.data();
+      const recordedPaid = data.previously_paid_amount ?? 0;
+      if ((data.tariff_code && data.tariff_code !== tariffCode) || data.period !== period ||
+          !Number.isFinite(data.amount) || Math.round(data.amount * 100) !== amountCents ||
+          !Number.isFinite(recordedPaid) || Math.round(recordedPaid * 100) !== paidCents) {
+        throw new HttpsError('failed-precondition', 'La demande de paiement doit être vérifiée par le club.');
+      }
       if (data.email_sending_until?.toMillis() > now.toMillis()) {
         return { response: paymentResponse(existing.id, data, true, 'sending') };
       }
@@ -426,21 +542,14 @@ async function preparePayment(db, clubId, uid, requestData) {
           || now.toMillis() - data.email_sent_at.toMillis() < EMAIL_RESEND_COOLDOWN_MS)) {
         return { response: paymentResponse(existing.id, data, true, 'not_sent') };
       }
-      transaction.update(paymentRef, { email_sending_until: emailClaimUntil });
-      return { clubRef, member, displayName, paymentRef, season, data, emailClaimUntil, alreadyExists: true };
+      transaction.update(existing.ref, { email_sending_until: emailClaimUntil });
+      return { clubRef, member, displayName, paymentRef: existing.ref, season, data, emailClaimUntil, alreadyExists: true };
     }
-    if (existing.exists) {
+    // Subsequent category changes have distinct documents and bank references.
+    const paymentRef = (replacing || paid.length)
+      ? payments.doc(crypto.randomUUID()) : payments.doc(obligationId);
+    if (existing?.exists && !paid.length) {
       throw new HttpsError('failed-precondition', 'Votre demande de cotisation doit être vérifiée par le club.');
-    }
-
-    const tariffCode = member.membership_category_code;
-    if (!tariffCode) throw buildDomainError('MEMBERSHIP_CATEGORY_MISSING', 'Type de membre manquant');
-    const tariffs = Array.isArray(season.tariffs) ? season.tariffs : [];
-    const tariff = tariffs.find((entry) => entry?.code === tariffCode);
-    if (!tariff) throw buildDomainError('TARIFF_NOT_FOUND', 'Tarif de cotisation introuvable');
-    const amount = resolvePrice(tariff, period);
-    if (!Number.isFinite(amount) || amount <= 0) {
-      throw buildDomainError('TARIFF_UNAVAILABLE', 'Aucun montant disponible pour cette période');
     }
 
     const bankSettings = await resolveClubBankSettings(clubRef, transaction);
@@ -458,6 +567,8 @@ async function preparePayment(db, clubId, uid, requestData) {
       member_email_snapshot: member.email || '',
       lifras_id_snapshot: String(lifrasId).replace(/^MID/, ''),
       tariff_code: tariffCode,
+      apply_membership_category: Boolean(explicitTariff),
+      previous_membership_category: member.membership_category_code || null,
       tariff_label_snapshot: tariff.label,
       tariff_id: tariff.id || tariffCode,
       tariff_label: tariff.label,
@@ -466,6 +577,9 @@ async function preparePayment(db, clubId, uid, requestData) {
       season_label: season.label || String(startYear),
       period,
       amount,
+      full_tariff_amount: fullAmount,
+      previously_paid_amount: paidCents / 100,
+      basis_payment_ids: paid.map((payment) => payment.id),
       reference_token: token,
       payment_communication: communication,
       paymentCommunication: communication,
@@ -481,6 +595,9 @@ async function preparePayment(db, clubId, uid, requestData) {
       created_at: now,
       updated_at: now,
     };
+    if (replacing) {
+      transaction.update(oldPayment.ref, { status: 'superseded', superseded_by: paymentRef.id, updated_at: now });
+    }
     transaction.create(reservationRef, { payment_id: paymentRef.id });
     transaction.create(paymentRef, data);
     return { clubRef, member, displayName, paymentRef, season, data, emailClaimUntil, alreadyExists: false };
@@ -511,6 +628,19 @@ exports.getCotisationPaymentOptions = onCall({ region: REGION }, async (request)
         seasonId,
         alreadyCovered: isAlreadyCovered(member, resolveValidityUntil(startYear, period), payments),
         hasPendingConflict: pendingConflict(pending, period),
+        legacyPayments: payments.filter((payment) => !payment.get('memberId') && payment.get('member_id') === uid &&
+            ['awaiting_payment', 'paid'].includes(payment.get('status'))).map((payment) => ({
+          id: payment.id,
+          status: payment.get('status'),
+          period: payment.get('period') || 'jan_dec',
+          amount: Number.isFinite(payment.get('amount')) ? payment.get('amount') : 0,
+          tariffCode: payment.get('tariff_code') || '',
+          tariffLabel: payment.get('tariff_label_snapshot') || payment.get('tariff_label') || '',
+          communication: payment.get('payment_communication') || payment.get('paymentCommunication') || '',
+          iban: payment.get('iban') || null,
+          bankTransactionId: payment.get('bank_transaction_id') || null,
+          emailSentAt: payment.get('email_sent_at')?.toDate?.().toISOString() || null,
+        })),
       };
     }, { readOnly: true });
   } catch (error) {

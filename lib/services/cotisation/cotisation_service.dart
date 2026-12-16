@@ -7,6 +7,7 @@ typedef CotisationPaymentOptions = ({
   String period,
   bool alreadyCovered,
   bool hasPendingConflict,
+  List<CotisationPayment> legacyPayments,
 });
 
 class CotisationService {
@@ -68,6 +69,24 @@ class CotisationService {
       period: period as String,
       alreadyCovered: data['alreadyCovered'] == true,
       hasPendingConflict: data['hasPendingConflict'] == true,
+      legacyPayments: (data['legacyPayments'] as List? ?? const [])
+          .whereType<Map>()
+          .map((item) => CotisationPayment(
+                id: item['id']?.toString() ?? '',
+                status: item['status']?.toString() ?? '',
+                communication: item['communication']?.toString() ?? '',
+                amount: (item['amount'] as num?)?.toDouble() ?? 0,
+                seasonLabel: '',
+                seasonId: seasonId,
+                tariffLabel: item['tariffLabel']?.toString() ?? '',
+                tariffCode: item['tariffCode']?.toString() ?? '',
+                period: item['period']?.toString() ?? 'jan_dec',
+                iban: item['iban']?.toString(),
+                bankTransactionId: item['bankTransactionId']?.toString(),
+                emailSentAt:
+                    DateTime.tryParse(item['emailSentAt']?.toString() ?? ''),
+              ))
+          .toList(),
     );
   }
 
@@ -75,6 +94,11 @@ class CotisationService {
     String clubId, {
     required String period,
     required String seasonId,
+    required String tariffCode,
+    required String? observedPendingPaymentId,
+    required List<String> observedPaidPaymentIds,
+    required int expectedAmountCents,
+    bool cancelPending = false,
     bool resendEmail = false,
   }) async {
     final result =
@@ -82,10 +106,16 @@ class CotisationService {
       'clubId': clubId,
       'period': period,
       'seasonId': seasonId,
+      'tariffCode': tariffCode,
+      'observedPendingPaymentId': observedPendingPaymentId,
+      'observedPaidPaymentIds': observedPaidPaymentIds,
+      'expectedAmountCents': expectedAmountCents,
+      if (cancelPending) 'cancelPending': true,
       if (resendEmail) 'resendEmail': true,
     });
     final data = Map<String, dynamic>.from(result.data as Map);
     if (data['status'] == 'already_covered') return 'already_covered';
+    if (data['status'] == 'cancelled_pending') return 'cancelled_pending';
     return data['emailDelivery']?.toString() ?? 'not_sent';
   }
 }

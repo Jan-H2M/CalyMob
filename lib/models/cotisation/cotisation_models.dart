@@ -1,5 +1,14 @@
 import 'package:cloud_firestore/cloud_firestore.dart';
 
+Set<String> selectableMembershipCategories(String current) {
+  const pairs = [
+    {'membre_1ere', 'membre_2e'},
+    {'instructeur_oa', 'instructeur_2e'},
+  ];
+  return pairs.firstWhere((pair) => pair.contains(current),
+      orElse: () => {current});
+}
+
 class MembershipTariff {
   final String id;
   final String code;
@@ -74,10 +83,12 @@ class CotisationPayment {
   final String seasonLabel;
   final String seasonId;
   final String tariffLabel;
+  final String tariffCode;
   final String period;
   final String? epcPayload;
   final String? iban;
   final String? beneficiary;
+  final String? bankTransactionId;
   final DateTime? validityUntil;
   final DateTime? emailSentAt;
 
@@ -89,10 +100,12 @@ class CotisationPayment {
     required this.seasonLabel,
     required this.seasonId,
     required this.tariffLabel,
+    this.tariffCode = '',
     required this.period,
     this.epcPayload,
     this.iban,
     this.beneficiary,
+    this.bankTransactionId,
     this.validityUntil,
     this.emailSentAt,
   });
@@ -112,10 +125,12 @@ class CotisationPayment {
       tariffLabel: data['tariff_label_snapshot']?.toString() ??
           data['tariff_label']?.toString() ??
           '',
+      tariffCode: data['tariff_code']?.toString() ?? '',
       period: data['period']?.toString() ?? 'jan_dec',
       epcPayload: data['epcPayload']?.toString(),
       iban: data['iban']?.toString(),
       beneficiary: data['beneficiary']?.toString(),
+      bankTransactionId: data['bank_transaction_id']?.toString(),
       validityUntil: (data['validity_until'] as Timestamp?)?.toDate(),
       emailSentAt: (data['email_sent_at'] as Timestamp?)?.toDate(),
     );

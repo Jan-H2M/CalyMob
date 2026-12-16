@@ -35,7 +35,13 @@ function fixture(options = {}) {
       is_active: true,
       payment_status: 'open',
       start_year: 2026,
-      tariffs: [{ code: 'membre_1ere', label: 'Diver', price_jan_dec: 171, price_sept_dec: 225 }],
+      tariffs: [
+        { code: 'membre_1ere', label: 'Diver', price_jan_dec: 208, price_sept_dec: 225 },
+        { code: 'membre_2e', label: 'Diver 2', price_jan_dec: 111 },
+        { code: 'instructeur_oa', label: 'Instructor', price_jan_dec: 171 },
+        { code: 'instructeur_2e', label: 'Instructor 2', price_jan_dec: 75 },
+        { code: 'nageur', label: 'Swimmer', price_jan_dec: 73 },
+      ],
     },
     [settingsPath('bank')]: { iban: 'BE00000000000000', beneficiaryName: 'Fixture' },
     [settingsPath('email_config')]: { resend: { apiKey: 'fixture-only', fromEmail: 'fixture@example.test' } },
@@ -236,7 +242,7 @@ test('a legacy pending obligation keeps its existing reference and document ID',
     [paymentPath('old')]: {
       memberId: 'one', seasonId, period: 'jan_dec', status: 'awaiting_payment',
       payment_communication: '+++COT-2026-JAN-AND-ID123+++',
-      amount: 171, iban: 'BE00000000000000', beneficiary: 'Fixture',
+      amount: 208, iban: 'BE00000000000000', beneficiary: 'Fixture',
       qrDataUrl: 'data:image/png;base64,fixture',
     },
   } });
@@ -252,4 +258,163 @@ test('a pending request for a different period stops a second obligation', async
     .rejects.toMatchObject({ code: 'failed-precondition' });
   expect(state.getPayments()).toEqual([paymentPath('old')]);
   expect(sendEmailWithConfig).not.toHaveBeenCalled();
+});
+
+
+test('category change replaces an unpaid request with its own amount and reference', async () => {
+  const state = fixture({ member: { membership_category_code: 'membre_2e' } });
+  const old = await createCotisationPayment.run(request({ period: 'jan_dec', tariffCode: 'membre_2e' }));
+  const next = await createCotisationPayment.run(request({ period: 'jan_dec', tariffCode: 'membre_1ere' }));
+  expect(next.amount).toBe(208);
+  expect(next.paymentCommunication).not.toBe(old.paymentCommunication);
+  expect(state.documents.get(paymentPath(old.paymentId))).toMatchObject({ status: 'superseded', superseded_by: next.paymentId });
+  expect(state.documents.get(paymentPath(next.paymentId))).toMatchObject({
+    status: 'awaiting_payment', tariff_code: 'membre_1ere', apply_membership_category: true,
+    previous_membership_category: 'membre_2e', full_tariff_amount: 208, previously_paid_amount: 0,
+  });
+  expect(sendEmailWithConfig).toHaveBeenCalledTimes(2);
+});
+
+test('a confirmed payment is subtracted from the new category in cents', async () => {
+  const state = fixture({ member: { membership_category_code: 'membre_2e', cotisation_validite: '2027-01-31' }, documents: {
+    [paymentPath('paid')]: { memberId: 'one', seasonId, period: 'jan_dec', status: 'paid', bank_transaction_id: 'bank-1', amount: 111, tariff_code: 'membre_2e' },
+    [root + '/bank_transactions/bank-1']: { cotisation_payment_id: 'paid', devise: 'EUR', montant: 111, matched_entities: [{ entity_type: 'member', entity_id: 'one' }] },
+    [root + '/transactions_bancaires/bank-1']: { cotisation_payment_id: 'paid', devise: 'EUR', montant: 111, matched_entities: [{ entity_type: 'member', entity_id: 'one' }] },
+  } });
+  const result = await createCotisationPayment.run(request({ period: 'jan_dec', tariffCode: 'membre_1ere' }));
+  expect(result.amount).toBe(97);
+  expect(state.documents.get(paymentPath(result.paymentId))).toMatchObject({ amount: 97, previously_paid_amount: 111, full_tariff_amount: 208 });
+});
+
+test('only the two membership pairs are allowed, including on the callable', async () => {
+  for (const [current, requested, permitted] of [
+    ['membre_2e', 'membre_1ere', true], ['instructeur_2e', 'instructeur_oa', true],
+    ['membre_2e', 'instructeur_oa', false], ['instructeur_2e', 'membre_1ere', false],
+    ['nageur', 'membre_1ere', false], ['membre_1ere', 'nageur', false],
+  ]) {
+    fixture({ member: { membership_category_code: current } });
+    const response = createCotisationPayment.run(request({ period: 'jan_dec', tariffCode: requested }));
+    if (permitted) await expect(response).resolves.toMatchObject({ status: 'awaiting_payment' });
+    else await expect(response).rejects.toMatchObject({ code: 'permission-denied' });
+  }
+});
+
+test('unknown already-paid amounts and downgrades go to the club', async () => {
+  fixture({ member: { membership_category_code: 'membre_2e', cotisation_validite: '2027-01-31' } });
+  await expect(createCotisationPayment.run(request({ period: 'jan_dec', tariffCode: 'membre_1ere' })))
+    .rejects.toMatchObject({ code: 'failed-precondition' });
+  fixture({ member: { membership_category_code: 'membre_1ere' }, documents: {
+    [paymentPath('paid')]: { memberId: 'one', seasonId, period: 'jan_dec', status: 'paid', bank_transaction_id: 'bank-1', amount: 208, tariff_code: 'membre_1ere' },
+    [root + '/bank_transactions/bank-1']: { cotisation_payment_id: 'paid', devise: 'EUR', montant: 208, matched_entities: [{ entity_type: 'member', entity_id: 'one' }] },
+    [root + '/transactions_bancaires/bank-1']: { cotisation_payment_id: 'paid', devise: 'EUR', montant: 208, matched_entities: [{ entity_type: 'member', entity_id: 'one' }] },
+  } });
+  await expect(createCotisationPayment.run(request({ period: 'jan_dec', tariffCode: 'membre_2e' })))
+    .rejects.toMatchObject({ code: 'failed-precondition' });
+});
+
+
+test('partial or duplicate bank settlements never reduce a new charge', async () => {
+  const payment = { memberId: 'one', seasonId, period: 'jan_dec', status: 'paid', bank_transaction_id: 'bank-1', amount: 111, tariff_code: 'membre_2e' };
+  for (const documents of [
+    { [paymentPath('paid')]: payment },
+    { [paymentPath('paid')]: payment, [paymentPath('duplicate')]: payment },
+  ]) {
+    fixture({ member: { membership_category_code: 'membre_2e' }, documents });
+    await expect(createCotisationPayment.run(request({ period: 'jan_dec', tariffCode: 'membre_1ere' })))
+      .rejects.toMatchObject({ code: 'failed-precondition' });
+  }
+});
+
+
+test('returning to the already-paid category cancels a pending supplement', async () => {
+  const state = fixture({ member: { membership_category_code: 'membre_2e', cotisation_validite: '2027-01-31' }, documents: {
+    [paymentPath('paid')]: { memberId: 'one', seasonId, period: 'jan_dec', status: 'paid', bank_transaction_id: 'bank-1', amount: 111, tariff_code: 'membre_2e' },
+    [paymentPath('supplement')]: { memberId: 'one', seasonId, period: 'jan_dec', status: 'awaiting_payment', amount: 97, tariff_code: 'membre_1ere' },
+    [root + '/bank_transactions/bank-1']: { cotisation_payment_id: 'paid', devise: 'EUR', montant: 111, matched_entities: [{ entity_type: 'member', entity_id: 'one' }] },
+    [root + '/transactions_bancaires/bank-1']: { cotisation_payment_id: 'paid', devise: 'EUR', montant: 111, matched_entities: [{ entity_type: 'member', entity_id: 'one' }] },
+  } });
+  await expect(createCotisationPayment.run(request({ period: 'jan_dec', tariffCode: 'membre_2e', cancelPending: true })))
+    .resolves.toMatchObject({ status: 'cancelled_pending' });
+  expect(state.documents.get(paymentPath('supplement')).status).toBe('superseded');
+  expect(sendEmailWithConfig).not.toHaveBeenCalled();
+});
+
+test('options project legacy member_id records only to their own member', async () => {
+  fixture({ documents: {
+    [paymentPath('legacy')]: { member_id: 'one', season_id: seasonId, period: 'jan_dec', status: 'paid', amount: 111, tariff_code: 'membre_2e', bank_transaction_id: 'bank-1' },
+  } });
+  const result = await getCotisationPaymentOptions.run(request());
+  expect(result.legacyPayments).toHaveLength(1);
+  expect(result.legacyPayments[0]).toMatchObject({ id: 'legacy', amount: 111, tariffCode: 'membre_2e' });
+});
+
+test('a missing or mismatched bank mirror does not authorize a supplement', async () => {
+  fixture({ member: { membership_category_code: 'membre_2e' }, documents: {
+    [paymentPath('paid')]: { memberId: 'one', seasonId, period: 'jan_dec', status: 'paid', bank_transaction_id: 'bank-1', amount: 111, tariff_code: 'membre_2e' },
+    [root + '/bank_transactions/bank-1']: { cotisation_payment_id: 'paid', devise: 'EUR', montant: 111, matched_entities: [{ entity_type: 'member', entity_id: 'one' }] },
+    [root + '/transactions_bancaires/bank-1']: { cotisation_payment_id: 'paid', devise: 'EUR', montant: 112, matched_entities: [{ entity_type: 'member', entity_id: 'one' }] },
+  } });
+  await expect(createCotisationPayment.run(request({ period: 'jan_dec', tariffCode: 'membre_1ere' })))
+    .rejects.toMatchObject({ code: 'failed-precondition' });
+});
+
+
+test('conflicting member identifiers prevent leaking or reusing another payment', async () => {
+  fixture({ documents: {
+    [paymentPath('conflict')]: { member_id: 'one', memberId: 'two', seasonId, status: 'awaiting_payment', amount: 999 },
+  } });
+  await expect(getCotisationPaymentOptions.run(request())).rejects.toMatchObject({ code: 'failed-precondition' });
+  await expect(createCotisationPayment.run(request({ tariffCode: 'membre_1ere' })))
+    .rejects.toMatchObject({ code: 'failed-precondition' });
+});
+
+
+test('already-paid category also cancels a stale duplicate request for the same category', async () => {
+  const state = fixture({ member: { membership_category_code: 'membre_2e' }, documents: {
+    [paymentPath('paid')]: { memberId: 'one', seasonId, period: 'jan_dec', status: 'paid', bank_transaction_id: 'bank-1', amount: 111, tariff_code: 'membre_2e' },
+    [paymentPath('duplicate')]: { memberId: 'one', seasonId, period: 'jan_dec', status: 'awaiting_payment', amount: 111, tariff_code: 'membre_2e' },
+    [root + '/bank_transactions/bank-1']: { cotisation_payment_id: 'paid', devise: 'EUR', montant: 111, matched_entities: [{ entity_type: 'member', entity_id: 'one' }] },
+    [root + '/transactions_bancaires/bank-1']: { cotisation_payment_id: 'paid', devise: 'EUR', montant: 111, matched_entities: [{ entity_type: 'member', entity_id: 'one' }] },
+  } });
+  await expect(createCotisationPayment.run(request({ tariffCode: 'membre_2e', cancelPending: true })))
+    .resolves.toMatchObject({ status: 'cancelled_pending' });
+  expect(state.documents.get(paymentPath('duplicate')).status).toBe('superseded');
+});
+
+
+test('a stale same-category request is never resent at the wrong amount', async () => {
+  const state = fixture({ documents: {
+    [paymentPath('old')]: { memberId: 'one', seasonId, period: 'jan_dec', status: 'awaiting_payment', tariff_code: 'membre_1ere', amount: 171 },
+  } });
+  await expect(createCotisationPayment.run(request({ tariffCode: 'membre_1ere', resendEmail: true })))
+    .rejects.toMatchObject({ code: 'failed-precondition' });
+  expect(state.documents.get(paymentPath('old')).status).toBe('awaiting_payment');
+  expect(sendEmailWithConfig).not.toHaveBeenCalled();
+});
+
+
+test('a stale device or invalid cancellation intent cannot create another charge', async () => {
+  const state = fixture({ documents: {
+    [paymentPath('pending')]: { memberId: 'one', seasonId, period: 'jan_dec', status: 'awaiting_payment', tariff_code: 'membre_1ere', amount: 208 },
+  } });
+  await expect(createCotisationPayment.run(request({ tariffCode: 'membre_2e', observedPendingPaymentId: null })))
+    .rejects.toMatchObject({ code: 'failed-precondition' });
+  await expect(createCotisationPayment.run(request({ tariffCode: 'membre_2e', cancelPending: true })))
+    .rejects.toMatchObject({ code: 'failed-precondition' });
+  await expect(createCotisationPayment.run(request({ tariffCode: 'membre_1ere', expectedAmountCents: 17100 })))
+    .rejects.toMatchObject({ code: 'failed-precondition' });
+  expect(state.documents.get(paymentPath('pending')).status).toBe('awaiting_payment');
+  expect(sendEmailWithConfig).not.toHaveBeenCalled();
+});
+
+
+test('a previously matched bank receipt that is no longer accepted is not deducted', async () => {
+  const row = { cotisation_payment_id: 'paid', devise: 'EUR', montant: 111, matched_entities: [{ entity_type: 'member', entity_id: 'one' }] };
+  fixture({ member: { membership_category_code: 'membre_2e' }, documents: {
+    [paymentPath('paid')]: { memberId: 'one', seasonId, period: 'jan_dec', status: 'paid', bank_transaction_id: 'bank-1', amount: 111, tariff_code: 'membre_2e' },
+    [root + '/bank_transactions/bank-1']: { ...row, statut: 'en_attente' },
+    [root + '/transactions_bancaires/bank-1']: { ...row, statut: 'accepte' },
+  } });
+  await expect(createCotisationPayment.run(request({ tariffCode: 'membre_1ere' })))
+    .rejects.toMatchObject({ code: 'failed-precondition' });
 });
