@@ -429,7 +429,7 @@ class _MaCotisationScreenState extends State<MaCotisationScreen>
                         : 'Nouvelle demande de paiement',
                     text: alreadyCovered
                         ? 'Confirmez votre choix pour annuler la demande précédente. Ne payez pas son QR code.'
-                        : 'Utilisez uniquement le nouveau mail de paiement. Ne payez pas l’ancien QR code.',
+                        : 'Si vous confirmez ce choix, utilisez uniquement le nouveau mail de paiement. Ne payez pas l’ancien QR code.',
                   ),
                   const SizedBox(height: 12),
                 ],
