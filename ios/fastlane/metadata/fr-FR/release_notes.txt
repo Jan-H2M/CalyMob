@@ -1,1 +1,1 @@
-Améliorations et corrections mineures pour plus de stabilité.
+Vous pouvez désormais choisir votre appartenance et payer le montant correspondant.
