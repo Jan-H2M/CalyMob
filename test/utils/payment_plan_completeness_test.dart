@@ -47,4 +47,16 @@ void main() {
     expect(paymentPlanIsComplete(terms, [person({'deposit': unknown, 'balance': open})]), isFalse);
     expect(paymentPlanIsComplete(terms, [person({'deposit': free, 'balance': open})]), isTrue);
   });
+  test('partial or undocumented payments require review before offering payment', () {
+    for (final record in [
+      {'status':'paid', 'amount_due':100, 'amount_paid':20},
+      {'status':'unpaid', 'amount_due':100, 'amount_paid':20},
+      {'status':'paid', 'amount_due':100},
+    ]) {
+      final payment = InstallmentPayment.fromMap(record);
+      expect(paymentPlanIsComplete(terms, [person({'deposit':payment, 'balance':open})]), isFalse);
+    }
+    final fullyPaid = InstallmentPayment.fromMap({'status':'paid', 'amount_due':100, 'amount_paid':100});
+    expect(paymentPlanIsComplete(terms, [person({'deposit':fullyPaid, 'balance':open})]), isTrue);
+  });
 }

@@ -24,15 +24,22 @@ class InstallmentPayment {
 
   factory InstallmentPayment.fromMap(Map<String, dynamic> map) {
     final rawAmount = map['amount_due'];
+    final rawPaid = map['amount_paid'];
     final rawStatus = map['status'];
     const validStatuses = {'unpaid', 'open', 'pending', 'qr_sent', 'paid', 'waived'};
+    final validPaid = rawPaid == null ||
+        (rawPaid is num && rawPaid.isFinite && rawPaid >= 0);
+    final settlementConsistent = rawAmount is num && validPaid &&
+        (rawStatus == 'paid'
+            ? rawPaid is num && (rawPaid - rawAmount).abs() < 0.005
+            : rawPaid == null || rawPaid == 0);
     return InstallmentPayment(
       status: rawStatus?.toString() ?? 'unpaid',
       amountDue: rawAmount is num ? rawAmount.toDouble() : 0,
       hasValidPaymentData: rawAmount is num && rawAmount.isFinite && rawAmount >= 0 &&
           rawStatus is String && validStatuses.contains(rawStatus) &&
-          (rawAmount > 0 || rawStatus == 'waived'),
-      amountPaid: (map['amount_paid'] as num?)?.toDouble(),
+          (rawAmount > 0 || rawStatus == 'waived') && settlementConsistent,
+      amountPaid: rawPaid is num ? rawPaid.toDouble() : null,
       transactionId: map['transaction_id'] as String?,
       paidAt: (map['paid_at'] as Timestamp?)?.toDate(),
       qrSentAt: (map['qr_sent_at'] as Timestamp?)?.toDate(),
