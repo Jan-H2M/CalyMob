@@ -419,7 +419,7 @@ class _MaCotisationScreenState extends State<MaCotisationScreen>
                         .format(visiblePayment!.validityUntil!),
                   ),
                 const SizedBox(height: 18),
-                if (replacing || canCancelPending) ...[
+                if (!unknownPaidAmount && (replacing || canCancelPending)) ...[
                   _StatusBox(
                     color: const Color(0xFFFFF3E0),
                     textColor: const Color(0xFFE65100),
