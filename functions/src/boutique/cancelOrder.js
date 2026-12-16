@@ -48,6 +48,32 @@ async function cancelBoutiqueOrderHandler(request, dependencies = {}) {
           });
         }
 
+        if ((order.items || []).some((item) => item.supplierBatchId || item.supplierOrderedQty !== undefined)) {
+          throw buildDomainError('ORDER_NOT_CANCELLABLE', 'Une commande fournisseur doit être vérifiée par le responsable Boutique avant annulation.');
+        }
+
+        const physicalRows = [];
+        const seenUnitIds = new Set();
+        for (const item of Array.isArray(order.items) ? order.items : []) {
+          for (const unitId of item.physicalStockUnitIds || []) {
+            if (seenUnitIds.has(unitId) || Number(item.productSnapshot?.reservedQty || 0) > 0) {
+              throw buildDomainError('ORDER_NOT_CANCELLABLE', 'La réservation doit être vérifiée par le responsable Boutique.');
+            }
+            seenUnitIds.add(unitId);
+            const ref = clubRef.collection('boutique_physical_stock_units').doc(unitId);
+            const snap = await transaction.get(ref);
+            const unit = snap.exists ? snap.data() : null;
+            if (!unit || unit.customerOrderId !== orderId || unit.customerLineId !== item.lineId
+                || unit.productId !== item.productId || unit.variantId !== item.variantId
+                || unit.destination !== 'customer_reserved' || unit.saleStatus !== 'sale_ready'
+                || unit.finish !== 'not_required_reviewed' || unit.requiresEmbroidery !== false
+                || unit.transportMissionId || unit.pickupMissionId || unit.handover || unit.inventoryExcluded) {
+              throw buildDomainError('ORDER_NOT_CANCELLABLE', 'La pièce réservée doit être vérifiée par le responsable Boutique.');
+            }
+            physicalRows.push({ ref, unit });
+          }
+        }
+
         const releaseRows = [];
         for (const item of Array.isArray(order.items) ? order.items : []) {
           const reservedQty = Number(item.productSnapshot?.reservedQty || 0);
@@ -83,6 +109,24 @@ async function cancelBoutiqueOrderHandler(request, dependencies = {}) {
             byUserId: request.auth.uid,
             timestamp: admin.firestore.Timestamp.now(),
             createdAt: admin.firestore.FieldValue.serverTimestamp(),
+            updatedAt: admin.firestore.FieldValue.serverTimestamp(),
+          });
+        }
+
+        const now = admin.firestore.Timestamp.now();
+        for (const { ref, unit } of physicalRows) {
+          transaction.update(ref, {
+            destination: 'free', customerOrderId: null, customerLineId: null, customerName: null,
+            updatedAt: now,
+            history: [...(unit.history || []), {
+              kind: 'destination_changed', at: now, by: request.auth.uid,
+              from: 'customer_reserved', to: 'free', note: `Annulation ${order.orderNumber || orderId}`,
+            }],
+          });
+          transaction.set(inventoryMutationsRef.doc(), {
+            productId: unit.productId, variantId: unit.variantId, unitId: ref.id,
+            change: 1, reason: 'release', orderId, byUserId: request.auth.uid,
+            timestamp: now, createdAt: admin.firestore.FieldValue.serverTimestamp(),
             updatedAt: admin.firestore.FieldValue.serverTimestamp(),
           });
         }
