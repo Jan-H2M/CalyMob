@@ -38,6 +38,7 @@ import '../../widgets/participant_payment_card.dart';
 import '../../widgets/scanner_modal_sheet.dart';
 import '../../widgets/documents_accordion.dart';
 import '../../widgets/operation_unregister_button.dart';
+import '../../widgets/installment_due_date.dart';
 import 'add_guest_dialog.dart';
 import 'edit_my_inscription_dialog.dart';
 import 'register_with_guests_dialog.dart';
@@ -4183,6 +4184,7 @@ class _OperationDetailScreenState extends State<OperationDetailScreen>
                       padding: const EdgeInsets.fromLTRB(10, 4, 10, 8),
                       child: Column(
                         children: [
+                          InstallmentDueDate(dueDate: installment.dueDate),
                           if (isVisible(own)) _planPersonLine('Moi', own!),
                           ...guestLines,
                         ],
