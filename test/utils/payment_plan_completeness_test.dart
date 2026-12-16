@@ -39,4 +39,12 @@ void main() {
     expect(paymentPlanIsComplete(terms, [complete]), isTrue);
     expect(paymentPlanIsComplete(terms, [complete, person({})]), isFalse);
   });
+  test('QR-only or malformed records never imply payment or a zero balance', () {
+    final qrOnly = InstallmentPayment.fromMap({'status': 'qr_sent'});
+    final unknown = InstallmentPayment.fromMap({'status': 'mystery', 'amount_due': 10});
+    final free = InstallmentPayment.fromMap({'status': 'waived', 'amount_due': 0});
+    expect(paymentPlanIsComplete(terms, [person({'deposit': qrOnly, 'balance': open})]), isFalse);
+    expect(paymentPlanIsComplete(terms, [person({'deposit': unknown, 'balance': open})]), isFalse);
+    expect(paymentPlanIsComplete(terms, [person({'deposit': free, 'balance': open})]), isTrue);
+  });
 }

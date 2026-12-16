@@ -2359,12 +2359,12 @@ class _OperationDetailScreenState extends State<OperationDetailScreen>
                             // vivaient dans la barre du bas fixe, qui devenait
                             // énorme et « bloquait » le scroll de la page sur
                             // les événements avec plan de paiement).
-                            if (isRegistered && isPaid) ...[
+                            if (isRegistered && isPaid && !operation.paymentPlanEnabled) ...[
                               _buildPaymentStatusBadge(userInscription),
                               const SizedBox(height: 12),
                             ],
                             if (isRegistered &&
-                                !isPaid &&
+                                (operation.paymentPlanEnabled || !isPaid) &&
                                 userInscription != null) ...[
                               operation.paymentPlanEnabled
                                   ? _buildPaymentPlanStatusCard(
@@ -4066,7 +4066,7 @@ class _OperationDetailScreenState extends State<OperationDetailScreen>
             const SizedBox(height: 4),
             // Un bloc par tranche: lignes par personne (Moi + invités),
             // sous-total ouvert de la tranche, highlight sur la prochaine.
-            ...operation.paymentInstallments.map((installment) {
+            if (planComplete) ...operation.paymentInstallments.map((installment) {
               final own = inscription.installmentPayments[installment.id];
 
               bool isVisible(InstallmentPayment? p) =>

@@ -11,7 +11,7 @@ bool paymentPlanIsComplete(
     (person) => installments.every(
       (installment) =>
           installment.id.isNotEmpty &&
-          person.installmentPayments.containsKey(installment.id),
+          (person.installmentPayments[installment.id]?.hasValidPaymentData ?? false),
     ),
   );
 }

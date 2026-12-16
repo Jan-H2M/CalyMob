@@ -9,6 +9,8 @@ class InstallmentPayment {
   final String? transactionId;
   final DateTime? paidAt;
   final DateTime? qrSentAt;
+  /// Whether the source contained a usable amount and recognized status.
+  final bool hasValidPaymentData;
 
   const InstallmentPayment({
     required this.status,
@@ -17,12 +19,19 @@ class InstallmentPayment {
     this.transactionId,
     this.paidAt,
     this.qrSentAt,
+    this.hasValidPaymentData = true,
   });
 
   factory InstallmentPayment.fromMap(Map<String, dynamic> map) {
+    final rawAmount = map['amount_due'];
+    final rawStatus = map['status'];
+    const validStatuses = {'unpaid', 'open', 'pending', 'qr_sent', 'paid', 'waived'};
     return InstallmentPayment(
-      status: map['status']?.toString() ?? 'unpaid',
-      amountDue: (map['amount_due'] as num?)?.toDouble() ?? 0,
+      status: rawStatus?.toString() ?? 'unpaid',
+      amountDue: rawAmount is num ? rawAmount.toDouble() : 0,
+      hasValidPaymentData: rawAmount is num && rawAmount.isFinite && rawAmount >= 0 &&
+          rawStatus is String && validStatuses.contains(rawStatus) &&
+          (rawAmount > 0 || rawStatus == 'waived'),
       amountPaid: (map['amount_paid'] as num?)?.toDouble(),
       transactionId: map['transaction_id'] as String?,
       paidAt: (map['paid_at'] as Timestamp?)?.toDate(),
