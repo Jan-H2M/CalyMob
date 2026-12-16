@@ -490,7 +490,7 @@ class _MaCotisationScreenState extends State<MaCotisationScreen>
                     icon: Icons.error_outline,
                     text: 'Votre type de membre n’est pas configuré.',
                   )
-                else if (price == null || price <= 0)
+                else if (!unknownPaidAmount && (price == null || price <= 0))
                   const _StatusBox(
                     color: Color(0xFFFFEBEE),
                     textColor: Color(0xFFB71C1C),
@@ -498,7 +498,7 @@ class _MaCotisationScreenState extends State<MaCotisationScreen>
                     text:
                         'Aucun montant à payer. Contactez le club pour vérifier votre changement de catégorie.',
                   )
-                else if (visiblePayment != null)
+                else if (!unknownPaidAmount && visiblePayment != null)
                   _PaymentQr(payment: visiblePayment, formatter: formatter),
                 if (showPaymentButton) ...[
                   const SizedBox(height: 8),
