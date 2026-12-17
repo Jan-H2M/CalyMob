@@ -1,1 +1,1 @@
-Kleine verbeteringen en correcties voor meer stabiliteit.
+De vervaldatums van de betalingsschijven bij activiteiten worden nu getoond. Ook het opvolgen van betalingsplannen werd verbeterd.
