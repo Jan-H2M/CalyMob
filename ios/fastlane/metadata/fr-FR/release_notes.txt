@@ -1,1 +1,1 @@
-Les échéances des tranches de paiement des activités sont désormais affichées. Le suivi des plans de paiement a aussi été amélioré.
+Les échéances des tranches de paiement des activités sont désormais affichées.

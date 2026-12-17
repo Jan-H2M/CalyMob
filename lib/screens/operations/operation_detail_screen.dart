@@ -19,7 +19,6 @@ import '../../utils/event_registration_error.dart';
 import '../../utils/tariff_utils.dart';
 import '../../utils/permission_helper.dart';
 import '../../utils/payment_confirmation.dart';
-import '../../utils/payment_plan_completeness.dart';
 import '../../utils/organizer_contact_policy.dart';
 import '../../services/profile_service.dart';
 import '../../services/lifras_service.dart';
@@ -1499,16 +1498,6 @@ class _OperationDetailScreenState extends State<OperationDetailScreen>
       _OpenInstallment? openInstallment;
       double aggregatedAmount;
       if (hasPlan) {
-        if (!paymentPlanIsComplete(
-            operation.paymentInstallments, [participant, ...linkedGuests])) {
-          if (mounted) {
-            ScaffoldMessenger.of(context).showSnackBar(const SnackBar(
-              content: Text('Le plan de paiement est incomplet. Vérifiez l’inscription dans CalyCompta.'),
-              backgroundColor: Colors.orange,
-            ));
-          }
-          return;
-        }
         openInstallment = _firstOpenInstallment(operation, participant);
         if (openInstallment == null) {
           if (mounted) {
@@ -2360,12 +2349,12 @@ class _OperationDetailScreenState extends State<OperationDetailScreen>
                             // vivaient dans la barre du bas fixe, qui devenait
                             // énorme et « bloquait » le scroll de la page sur
                             // les événements avec plan de paiement).
-                            if (isRegistered && isPaid && !operation.paymentPlanEnabled) ...[
+                            if (isRegistered && isPaid) ...[
                               _buildPaymentStatusBadge(userInscription),
                               const SizedBox(height: 12),
                             ],
                             if (isRegistered &&
-                                (operation.paymentPlanEnabled || !isPaid) &&
+                                !isPaid &&
                                 userInscription != null) ...[
                               operation.paymentPlanEnabled
                                   ? _buildPaymentPlanStatusCard(
@@ -3945,6 +3934,8 @@ class _OperationDetailScreenState extends State<OperationDetailScreen>
     required ParticipantOperation inscription,
     required Operation operation,
   }) {
+    final openInstallment = _firstOpenInstallment(operation, inscription);
+
     // Invités rattachés à ce membre (parent_inscription_id). Le membre paie
     // pour lui-même ET pour ses invités: on agrège, pour la tranche courante,
     // sa propre échéance avec celle (même rang) de chaque invité encore ouverte.
@@ -3953,11 +3944,6 @@ class _OperationDetailScreenState extends State<OperationDetailScreen>
         .selectedOperationParticipants
         .where((p) => p.isGuest && p.parentInscriptionId == inscription.id)
         .toList();
-    final planComplete = paymentPlanIsComplete(
-        operation.paymentInstallments, [inscription, ...guests]);
-    final openInstallment = planComplete
-        ? _firstOpenInstallment(operation, inscription)
-        : null;
 
     // Montant agrégé (membre + invités) calculé au niveau du groupe dans
     // _firstOpenInstallment — évite tout double comptage.
@@ -4020,7 +4006,7 @@ class _OperationDetailScreenState extends State<OperationDetailScreen>
                   ),
                   // Replié: badge résumé (montant dû ou payé). Déplié: nombre
                   // d'invités, le détail donnant déjà les montants.
-                  if (!_planExpanded && planComplete)
+                  if (!_planExpanded)
                     Container(
                       padding: const EdgeInsets.symmetric(
                           horizontal: 9, vertical: 3),
@@ -4067,7 +4053,7 @@ class _OperationDetailScreenState extends State<OperationDetailScreen>
             const SizedBox(height: 4),
             // Un bloc par tranche: lignes par personne (Moi + invités),
             // sous-total ouvert de la tranche, highlight sur la prochaine.
-            if (planComplete) ...operation.paymentInstallments.map((installment) {
+            ...operation.paymentInstallments.map((installment) {
               final own = inscription.installmentPayments[installment.id];
 
               bool isVisible(InstallmentPayment? p) =>
@@ -4196,7 +4182,7 @@ class _OperationDetailScreenState extends State<OperationDetailScreen>
             }),
             // Bloc récapitulatif: totaux clairement séparés des tranches.
             const SizedBox(height: 10),
-            if (planComplete) Container(
+            Container(
               padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 8),
               decoration: BoxDecoration(
                 color: Colors.white,
@@ -4220,14 +4206,6 @@ class _OperationDetailScreenState extends State<OperationDetailScreen>
               ),
             ),
           ],
-          if (!planComplete)
-            const Padding(
-              padding: EdgeInsets.only(top: 10),
-              child: Text(
-                'Votre plan de paiement est incomplet. Contactez le club pour le vérifier avant de payer.',
-                style: TextStyle(color: Colors.deepOrange, fontWeight: FontWeight.w600),
-              ),
-            ),
           // Bouton QR toujours visible (hors accordéon), comme le CTA
           // principal de la section, juste sous le plan.
           if (openInstallment != null) ...[

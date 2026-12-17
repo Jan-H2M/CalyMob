@@ -35,6 +35,13 @@ to production project `calycompta` on 2026-12-01 at 07:15:11 Europe/Brussels
 signed-in users can still read `settings/app_version`. This app release does
 not redeploy Firestore rules and does not write `settings/app_version`.
 
+## Release candidate — 1.31.2 slim (561)
+
+The slim candidate uses the live 1.31.1 app code plus PR #294's installment
+due-date display. PR #293 (payment-plan visibility changes) is backed out in
+full. Build 560 was consumed; this candidate uses build 561. Release review,
+store submission and Firestore publication are not implied by this note.
+
 ## Store state — 1.31.2 (560) release in progress (2026-12-17)
 
 - **Live before this release:** 1.31.1 (559) on the App Store (`READY_FOR_SALE`,
