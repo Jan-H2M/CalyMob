@@ -968,12 +968,12 @@ class _OperationDetailScreenState extends State<OperationDetailScreen>
       final ownAmount = payment?.amountDue ?? 0;
       final ownStatus = payment?.status ?? 'unpaid';
       final ownOpen =
-          ownAmount > 0 && ownStatus != 'paid' && ownStatus != 'waived';
+          !inscription.isPaymentSettled && ownAmount > 0 && ownStatus != 'paid' && ownStatus != 'waived';
 
       double guestOpenTotal = 0;
       for (final g in guests) {
         final gp = g.installmentPayments[installment.id];
-        if (gp != null &&
+        if (!g.isPaymentSettled && gp != null &&
             gp.amountDue > 0 &&
             gp.status != 'paid' &&
             gp.status != 'waived') {
@@ -1580,7 +1580,7 @@ class _OperationDetailScreenState extends State<OperationDetailScreen>
         if (inst.amount > 0) expectedAllocations[participant.id] = (inst.amount * 100).round();
         for (final guest in linkedGuests) {
           final payment = guest.installmentPayments[inst.id];
-          if (payment != null && payment.amountDue > 0 && payment.status != 'paid' && payment.status != 'waived') {
+          if (!guest.isPaymentSettled && payment != null && payment.amountDue > 0 && payment.status != 'paid' && payment.status != 'waived') {
             expectedAllocations[guest.id] = (payment.amountDue * 100).round();
           }
         }
@@ -3294,11 +3294,13 @@ class _OperationDetailScreenState extends State<OperationDetailScreen>
                         final hasParent = participant.isGuest &&
                             participant.parentInscriptionId != null &&
                             participant.parentInscriptionId!.isNotEmpty;
-                        final canShowPaymentCard = _canConfirmPayment &&
-                            !participant.isPaymentSettled &&
-                            !participant.isPaymentInManualReview &&
-                            participant.totalPrix > 0 &&
-                            !hasParent;
+                        final event = operationProvider.selectedOperation!;
+                        final guests = participants.where((p) => p.isGuest &&
+                            p.parentInscriptionId == participant.id).toList();
+                        final canPay = event.paymentPlanEnabled
+                            ? firstPayableGroupInstallment(event.paymentInstallments, [participant, ...guests]) != null
+                            : !participant.isPaymentSettled && !participant.isPaymentInManualReview && participant.totalPrix > 0;
+                        final canShowPaymentCard = _canConfirmPayment && canPay && !hasParent;
                         // Get payment status info for subtitle
                         final paymentInfo = _getPaymentStatusInfo(
                             participant.paymentStatusCategory);
@@ -4513,7 +4515,16 @@ class _OperationDetailScreenState extends State<OperationDetailScreen>
     String? installmentId,
     String? installmentLabel,
   }) async {
-    if (inscription.isPaymentInManualReview || inscription.isPaymentSettled) {
+    if (inscription.isPaymentInManualReview) {
+      return;
+    }
+    if (installmentId != null) {
+      if (operation is! Operation || !operation.paymentPlanEnabled) return;
+      final guests = context.read<OperationProvider>().selectedOperationParticipants
+          .where((p) => p.isGuest && p.parentInscriptionId == inscription.id);
+      if (firstPayableGroupInstallment(operation.paymentInstallments,
+          [inscription, ...guests]) != installmentId) return;
+    } else if (inscription.isPaymentSettled) {
       return;
     }
 

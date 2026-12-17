@@ -59,4 +59,23 @@ void main() {
     final fullyPaid = InstallmentPayment.fromMap({'status':'paid', 'amount_due':100, 'amount_paid':100});
     expect(paymentPlanIsComplete(terms, [person({'deposit':fullyPaid, 'balance':open})]), isTrue);
   });
+  test('a paid parent can pay the first open guest installment', () {
+    final parent = ParticipantOperation(id:'parent',operationId:'event',membreId:'member',
+      prix:100,paye:true,dateInscription:DateTime(2026),
+      installmentPayments:{'deposit':paid,'balance':paid});
+    final guest = ParticipantOperation(id:'guest',operationId:'event',membreId:'guest',
+      prix:100,isGuest:true,parentInscriptionId:'parent',dateInscription:DateTime(2026),
+      installmentPayments:{'deposit':open,'balance':open});
+    expect(firstPayableGroupInstallment(terms,[parent,guest]),'deposit');
+    expect(firstPayableGroupInstallment(terms,[parent]),isNull);
+    expect(firstPayableGroupInstallment(terms,[parent,guest.copyWith(paymentStatus:'manual_review')]),isNull);
+    expect(firstPayableGroupInstallment(terms,[parent,guest.copyWith(paymentStatus:'pending_bank')]),isNull);
+    expect(firstPayableGroupInstallment(terms,[parent,guest.copyWith(installmentPayments:{'balance':open})]),isNull);
+  });
+  test('a paid flag with an open personal installment requires review', () {
+    final inconsistent = ParticipantOperation(id:'member',operationId:'event',membreId:'member',
+      prix:100,paye:true,dateInscription:DateTime(2026),
+      installmentPayments:{'deposit':open,'balance':paid});
+    expect(paymentPlanIsComplete(terms,[inconsistent]),isFalse);
+  });
 }

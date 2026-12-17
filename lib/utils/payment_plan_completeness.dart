@@ -8,10 +8,32 @@ bool paymentPlanIsComplete(
 ) {
   if (installments.isEmpty) return false;
   return participants.every(
-    (person) => installments.every(
+    (person) => !person.isPaymentInManualReview &&
+        !person.isPaidAwaitingBank &&
+        installments.every(
       (installment) =>
           installment.id.isNotEmpty &&
-          (person.installmentPayments[installment.id]?.hasValidPaymentData ?? false),
+          (person.installmentPayments[installment.id]?.hasValidPaymentData ?? false) &&
+          (!person.isPaymentSettled ||
+              ['paid', 'waived'].contains(person.installmentPayments[installment.id]?.status)),
     ),
   );
+}
+
+/// A group can pay only its earliest known open installment.
+String? firstPayableGroupInstallment(
+  List<PaymentInstallment> installments,
+  List<ParticipantOperation> participants,
+) {
+  if (!paymentPlanIsComplete(installments, participants)) return null;
+  for (final installment in installments) {
+    for (final person in participants) {
+      final payment = person.installmentPayments[installment.id]!;
+      if (!person.isPaymentSettled && payment.amountDue > 0 &&
+          payment.status != 'paid' && payment.status != 'waived') {
+        return installment.id;
+      }
+    }
+  }
+  return null;
 }
