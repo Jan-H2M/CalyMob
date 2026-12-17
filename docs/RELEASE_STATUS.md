@@ -1,6 +1,6 @@
 # CalyMob — current release status (source of truth)
 
-_Last updated: 2026-12-01. Live store queries always take precedence over this dated document._
+_Last updated: 2026-12-17. Live store queries always take precedence over this dated document._
 
 ## How `settings/app_version` is published (updated 2026-12-01)
 
@@ -35,7 +35,27 @@ to production project `calycompta` on 2026-12-01 at 07:15:11 Europe/Brussels
 signed-in users can still read `settings/app_version`. This app release does
 not redeploy Firestore rules and does not write `settings/app_version`.
 
-## Store state — 1.30.10 live (verified 2026-12-01)
+## Store state — 1.31.2 (560) release in progress (2026-12-17)
+
+- **Live before this release:** 1.31.1 (559) on the App Store (`READY_FOR_SALE`,
+  released automatically after approval on 2026-12-16 20:51 Europe/Brussels) and
+  Google Play production (versionCode 559). Firestore `settings/app_version` was
+  set to 1.31.1 on 2026-12-17 (backup and undo script in
+  `/Volumes/MacMiniData/dev-scratch/firestore-backups/` on the Mac Mini).
+- **Release source:** `main` = `0d67e26` (PR #293 missing-status payment plans and
+  PR #294 event installment due dates) plus the version bump commit `24e7ae5`
+  (1.31.2+560) and these store notes, merged to `main` via PR #296.
+- **Not in this release:** the dev-only follow-ups `da49e96` ("Allow only verified
+  open guest installments for paid members") and `f813d42` ("Block unmatched
+  historical installment lines") from PR #295. They were written and reviewed
+  against the DEV backend during the dev port and are not on `main`.
+- **Public notes (fr-FR / nl-NL):** installment due dates for activities are now
+  shown; payment-plan follow-up improved.
+- **Jan's approval:** 2026-12-17 09:02 Europe/Brussels ("Ok doe maar") for building
+  via Xcode Cloud and Android, submitting to both stores and, once live, setting
+  `settings/app_version` to 1.31.2.
+
+## Store state — 1.30.10 live (verified 2026-12-01, superseded 2026-12-17)
 
 - **App Store live:** 1.30.10 (556) is `READY_FOR_SALE`. There is no editable
   or in-review version. The live build came from `main` merge commit
