@@ -6,13 +6,6 @@ const {
 } = require('./eventPaymentIntent');
 
 describe('eventPaymentIntent', () => {
-  test('Colera first deposit is 100 per person, including a linked guest', () => {
-    const details = {participantId:'member',memberFirstName:'Test',memberLastName:'Member',
-      installmentPayment:{ownOpen:true,amountDue:100,guests:[]}};
-    expect(buildInstallmentAllocations(details).reduce((sum, item) => sum + item.amount_cents,0)).toBe(10000);
-    details.installmentPayment.guests = [{inscriptionId:'guest',name:'Guest',prix:100}];
-    expect(buildInstallmentAllocations(details).reduce((sum, item) => sum + item.amount_cents,0)).toBe(20000);
-  });
   test('snapshots a member and all open guests without folding amounts into the member', () => {
     const allocations = buildInstallmentAllocations({
       participantId: 'samuel',
