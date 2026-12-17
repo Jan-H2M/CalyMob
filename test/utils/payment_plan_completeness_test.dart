@@ -78,4 +78,9 @@ void main() {
       installmentPayments:{'deposit':open,'balance':paid});
     expect(paymentPlanIsComplete(terms,[inconsistent]),isFalse);
   });
+  test('unconfigured personal installments require review', () {
+    final oldLine = person({'deposit':paid,'balance':paid,'legacy':open});
+    expect(paymentPlanIsComplete(terms,[oldLine]),isFalse);
+    expect(firstPayableGroupInstallment(terms,[oldLine]),isNull);
+  });
 }

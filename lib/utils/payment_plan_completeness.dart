@@ -7,9 +7,12 @@ bool paymentPlanIsComplete(
   Iterable<ParticipantOperation> participants,
 ) {
   if (installments.isEmpty) return false;
+  final configuredIds = installments.map((item) => item.id).toSet();
+  if (configuredIds.length != installments.length || configuredIds.contains('')) return false;
   return participants.every(
     (person) => !person.isPaymentInManualReview &&
         !person.isPaidAwaitingBank &&
+        person.installmentPayments.keys.every(configuredIds.contains) &&
         installments.every(
       (installment) =>
           installment.id.isNotEmpty &&
