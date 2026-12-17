@@ -20,6 +20,7 @@ import '../../utils/tariff_utils.dart';
 import '../../utils/event_registration_error.dart';
 import '../../utils/permission_helper.dart';
 import '../../utils/payment_confirmation.dart';
+import '../../utils/payment_plan_completeness.dart';
 import '../../utils/organizer_contact_policy.dart';
 import '../../utils/operation_payment_presentation.dart';
 import '../../services/profile_service.dart';
@@ -41,6 +42,7 @@ import '../../widgets/scanner_modal_sheet.dart';
 import '../../widgets/documents_accordion.dart';
 import '../../widgets/operation_unregister_button.dart';
 import '../../widgets/operation_date_metadata.dart';
+import '../../widgets/installment_due_date.dart';
 import 'add_guest_dialog.dart';
 import 'edit_my_inscription_dialog.dart';
 import 'register_with_guests_dialog.dart';
@@ -966,12 +968,12 @@ class _OperationDetailScreenState extends State<OperationDetailScreen>
       final ownAmount = payment?.amountDue ?? 0;
       final ownStatus = payment?.status ?? 'unpaid';
       final ownOpen =
-          ownAmount > 0 && ownStatus != 'paid' && ownStatus != 'waived';
+          !inscription.isPaymentSettled && ownAmount > 0 && ownStatus != 'paid' && ownStatus != 'waived';
 
       double guestOpenTotal = 0;
       for (final g in guests) {
         final gp = g.installmentPayments[installment.id];
-        if (gp != null &&
+        if (!g.isPaymentSettled && gp != null &&
             gp.amountDue > 0 &&
             gp.status != 'paid' &&
             gp.status != 'waived') {
@@ -1521,6 +1523,16 @@ class _OperationDetailScreenState extends State<OperationDetailScreen>
       _OpenInstallment? openInstallment;
       double aggregatedAmount;
       if (hasPlan) {
+        if (!paymentPlanIsComplete(
+            operation.paymentInstallments, [participant, ...linkedGuests])) {
+          if (mounted) {
+            ScaffoldMessenger.of(context).showSnackBar(const SnackBar(
+              content: Text('Le plan de paiement est incomplet. Vérifiez l’inscription dans CalyCompta.'),
+              backgroundColor: Colors.orange,
+            ));
+          }
+          return;
+        }
         openInstallment = _firstOpenInstallment(operation, participant);
         if (openInstallment == null) {
           if (mounted) {
@@ -1568,7 +1580,7 @@ class _OperationDetailScreenState extends State<OperationDetailScreen>
         if (inst.amount > 0) expectedAllocations[participant.id] = (inst.amount * 100).round();
         for (final guest in linkedGuests) {
           final payment = guest.installmentPayments[inst.id];
-          if (payment != null && payment.amountDue > 0 && payment.status != 'paid' && payment.status != 'waived') {
+          if (!guest.isPaymentSettled && payment != null && payment.amountDue > 0 && payment.status != 'paid' && payment.status != 'waived') {
             expectedAllocations[guest.id] = (payment.amountDue * 100).round();
           }
         }
@@ -2429,12 +2441,12 @@ class _OperationDetailScreenState extends State<OperationDetailScreen>
                             // vivaient dans la barre du bas fixe, qui devenait
                             // énorme et « bloquait » le scroll de la page sur
                             // les événements avec plan de paiement).
-                            if (isRegistered && isPaid) ...[
+                            if (isRegistered && isPaid && !operation.paymentPlanEnabled) ...[
                               _buildPaymentStatusBadge(userInscription),
                               const SizedBox(height: 12),
                             ],
                             if (isRegistered &&
-                                !isPaid &&
+                                (operation.paymentPlanEnabled || !isPaid) &&
                                 userInscription != null) ...[
                               switch (unpaidPaymentCardKind(
                                 inscription: userInscription,
@@ -3282,11 +3294,13 @@ class _OperationDetailScreenState extends State<OperationDetailScreen>
                         final hasParent = participant.isGuest &&
                             participant.parentInscriptionId != null &&
                             participant.parentInscriptionId!.isNotEmpty;
-                        final canShowPaymentCard = _canConfirmPayment &&
-                            !participant.isPaymentSettled &&
-                            !participant.isPaymentInManualReview &&
-                            participant.totalPrix > 0 &&
-                            !hasParent;
+                        final event = operationProvider.selectedOperation!;
+                        final guests = participants.where((p) => p.isGuest &&
+                            p.parentInscriptionId == participant.id).toList();
+                        final canPay = event.paymentPlanEnabled
+                            ? firstPayableGroupInstallment(event.paymentInstallments, [participant, ...guests]) != null
+                            : !participant.isPaymentSettled && !participant.isPaymentInManualReview && participant.totalPrix > 0;
+                        final canShowPaymentCard = _canConfirmPayment && canPay && !hasParent;
                         // Get payment status info for subtitle
                         final paymentInfo = _getPaymentStatusInfo(
                             participant.paymentStatusCategory);
@@ -3969,8 +3983,6 @@ class _OperationDetailScreenState extends State<OperationDetailScreen>
     required ParticipantOperation inscription,
     required Operation operation,
   }) {
-    final openInstallment = _firstOpenInstallment(operation, inscription);
-
     // Invités rattachés à ce membre (parent_inscription_id). Le membre paie
     // pour lui-même ET pour ses invités: on agrège, pour la tranche courante,
     // sa propre échéance avec celle (même rang) de chaque invité encore ouverte.
@@ -3979,6 +3991,11 @@ class _OperationDetailScreenState extends State<OperationDetailScreen>
         .selectedOperationParticipants
         .where((p) => p.isGuest && p.parentInscriptionId == inscription.id)
         .toList();
+    final planComplete = paymentPlanIsComplete(
+        operation.paymentInstallments, [inscription, ...guests]);
+    final openInstallment = planComplete
+        ? _firstOpenInstallment(operation, inscription)
+        : null;
 
     // Montant agrégé (membre + invités) calculé au niveau du groupe dans
     // _firstOpenInstallment — évite tout double comptage.
@@ -4041,7 +4058,7 @@ class _OperationDetailScreenState extends State<OperationDetailScreen>
                   ),
                   // Replié: badge résumé (montant dû ou payé). Déplié: nombre
                   // d'invités, le détail donnant déjà les montants.
-                  if (!_planExpanded)
+                  if (!_planExpanded && planComplete)
                     Container(
                       padding: const EdgeInsets.symmetric(
                           horizontal: 9, vertical: 3),
@@ -4088,7 +4105,7 @@ class _OperationDetailScreenState extends State<OperationDetailScreen>
             const SizedBox(height: 4),
             // Un bloc par tranche: lignes par personne (Moi + invités),
             // sous-total ouvert de la tranche, highlight sur la prochaine.
-            ...operation.paymentInstallments.map((installment) {
+            if (planComplete) ...operation.paymentInstallments.map((installment) {
               final own = inscription.installmentPayments[installment.id];
 
               bool isVisible(InstallmentPayment? p) =>
@@ -4205,6 +4222,7 @@ class _OperationDetailScreenState extends State<OperationDetailScreen>
                       padding: const EdgeInsets.fromLTRB(10, 4, 10, 8),
                       child: Column(
                         children: [
+                          InstallmentDueDate(dueDate: installment.dueDate),
                           if (isVisible(own)) _planPersonLine('Moi', own!),
                           ...guestLines,
                         ],
@@ -4216,7 +4234,7 @@ class _OperationDetailScreenState extends State<OperationDetailScreen>
             }),
             // Bloc récapitulatif: totaux clairement séparés des tranches.
             const SizedBox(height: 10),
-            Container(
+            if (planComplete) Container(
               padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 8),
               decoration: BoxDecoration(
                 color: Colors.white,
@@ -4240,6 +4258,14 @@ class _OperationDetailScreenState extends State<OperationDetailScreen>
               ),
             ),
           ],
+          if (!planComplete)
+            const Padding(
+              padding: EdgeInsets.only(top: 10),
+              child: Text(
+                'Votre plan de paiement est incomplet. Contactez le club pour le vérifier avant de payer.',
+                style: TextStyle(color: Colors.deepOrange, fontWeight: FontWeight.w600),
+              ),
+            ),
           // Bouton QR toujours visible (hors accordéon), comme le CTA
           // principal de la section, juste sous le plan.
           if (openInstallment != null) ...[
@@ -4489,7 +4515,16 @@ class _OperationDetailScreenState extends State<OperationDetailScreen>
     String? installmentId,
     String? installmentLabel,
   }) async {
-    if (inscription.isPaymentInManualReview || inscription.isPaymentSettled) {
+    if (inscription.isPaymentInManualReview) {
+      return;
+    }
+    if (installmentId != null) {
+      if (operation is! Operation || !operation.paymentPlanEnabled) return;
+      final guests = context.read<OperationProvider>().selectedOperationParticipants
+          .where((p) => p.isGuest && p.parentInscriptionId == inscription.id);
+      if (firstPayableGroupInstallment(operation.paymentInstallments,
+          [inscription, ...guests]) != installmentId) return;
+    } else if (inscription.isPaymentSettled) {
       return;
     }
 
