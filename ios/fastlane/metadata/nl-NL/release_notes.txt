@@ -1,1 +1,1 @@
-De vervaldatums van de betalingsschijven bij activiteiten worden nu getoond. Ook het opvolgen van betalingsplannen werd verbeterd.
+De vervaldatums van de betalingsschijven bij activiteiten worden nu getoond.
