@@ -24,10 +24,19 @@ class EditEventScreen extends StatefulWidget {
   final Operation operation;
   final String clubId;
 
+  /// Affiche le bouton « Supprimer l'événement » sous le statut. L'écran ne
+  /// supprime rien lui-même : il se ferme avec [deleteRequested] et l'écran
+  /// de détail déroule la vérification des inscriptions et la confirmation.
+  final bool canDelete;
+
+  /// Résultat renvoyé par `Navigator.pop` quand la suppression est demandée.
+  static const String deleteRequested = 'delete_requested';
+
   const EditEventScreen({
     Key? key,
     required this.operation,
     required this.clubId,
+    this.canDelete = false,
   }) : super(key: key);
 
   @override
@@ -861,6 +870,10 @@ class _EditEventScreenState extends State<EditEventScreen> {
                   const SizedBox(height: 8),
                   _buildStatusDropdown(),
                 ]),
+                if (widget.canDelete) ...[
+                  const SizedBox(height: 24),
+                  _buildDeleteButton(),
+                ],
                 const SizedBox(height: 24),
               ],
             ),
@@ -1485,6 +1498,30 @@ class _EditEventScreenState extends State<EditEventScreen> {
   // ============================================================
   // UI HELPERS (identiques au wizard)
   // ============================================================
+
+  Widget _buildDeleteButton() {
+    return SizedBox(
+      width: double.infinity,
+      child: OutlinedButton.icon(
+        key: const Key('edit_event_delete_button'),
+        onPressed: _saving
+            ? null
+            : () => Navigator.pop(context, EditEventScreen.deleteRequested),
+        icon: const Icon(Icons.delete_outline),
+        label: const Text('Supprimer l\'événement'),
+        style: OutlinedButton.styleFrom(
+          foregroundColor: Colors.red[700],
+          backgroundColor: Colors.white,
+          side: BorderSide(color: Colors.red[300]!, width: 1.5),
+          padding: const EdgeInsets.symmetric(vertical: 14),
+          textStyle: const TextStyle(fontSize: 16, fontWeight: FontWeight.w600),
+          shape: RoundedRectangleBorder(
+            borderRadius: BorderRadius.circular(12),
+          ),
+        ),
+      ),
+    );
+  }
 
   Widget _buildStatusDropdown() {
     return Container(
