@@ -35,6 +35,26 @@ to production project `calycompta` on 2026-12-01 at 07:15:11 Europe/Brussels
 signed-in users can still read `settings/app_version`. This app release does
 not redeploy Firestore rules and does not write `settings/app_version`.
 
+## Release candidate — 1.31.4 (563)
+
+1.31.3 (562) was approved by Apple and went live on the App Store on
+2026-12-19 at 21:17 Europe/Brussels; `settings/app_version` was set to 1.31.3
+at 21:41 (minSupportedVersion 1.30.10 since the same evening). Android never
+received 1.31.3: Google Play stays on 1.31.2 until this release.
+
+1.31.4 adds to 1.31.3: the date-driven festive home screen layer (PR #299),
+its automatic light version for slow phones (PR #300), and nothing else in the
+app. PR #301 (Cloud Function `appUpdateNudge`, deployed separately on
+2026-12-19) is in the repository but not part of the app binary. Xcode Cloud's
+latest run was 562; this candidate reserves build 563.
+
+Jan's instruction, 2026-12-19 19:09 Europe/Brussels: "ok en mag je direct
+firebase aanpassen voor het versie nummer en de nieuwe versie naar de stores
+zenden doe alles op de mac mini die blijft aan staan". French notes used:
+« Modifier le lieu d'un événement, supprimer un événement sans inscriptions,
+et un écran d'accueil aux couleurs des fêtes. » He saw the festive layer in
+the iOS simulator that evening; there was no other device test.
+
 ## Release candidate — 1.31.3 (562)
 
 Source: `main` at 1.31.2 (561, live on both stores since 2026-12-17) plus

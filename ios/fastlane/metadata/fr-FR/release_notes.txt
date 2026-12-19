@@ -1,1 +1,1 @@
-Modifier le lieu d'un événement existant. Supprimer un événement sans inscriptions.
+Modifier le lieu d'un événement, supprimer un événement sans inscriptions, et un écran d'accueil aux couleurs des fêtes.
