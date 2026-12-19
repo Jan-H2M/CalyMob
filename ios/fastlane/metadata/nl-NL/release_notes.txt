@@ -1,1 +1,1 @@
-De vervaldatums van de betalingsschijven bij activiteiten worden nu getoond.
+De locatie van een bestaand evenement wijzigen. Een evenement zonder inschrijvingen verwijderen.

@@ -1,0 +1,1 @@
+Modifier le lieu d'un événement existant. Supprimer un événement sans inscriptions.
