@@ -78,6 +78,7 @@ class _MockupPageState extends State<_MockupPage> {
   late int _dayIndex;
   double _hour = 17;
   double _timeOffset = 0;
+  bool _lite = false;
   final ValueNotifier<double> _oceanClock = ValueNotifier(0);
   Timer? _player;
 
@@ -104,6 +105,8 @@ class _MockupPageState extends State<_MockupPage> {
     if (h != null) _hour = h.clamp(0.0, 23.5);
     // ?t=6 décale l'horloge des animations (pour ouvrir sur un moment précis).
     _timeOffset = double.tryParse(query['t'] ?? '') ?? 0;
+    // ?lite=1 montre la version allégée (téléphones lents).
+    _lite = query['lite'] == '1';
   }
 
   @override
@@ -162,6 +165,7 @@ class _MockupPageState extends State<_MockupPage> {
                       state: state,
                       hour: _hour,
                       timeOffset: _timeOffset,
+                      lite: _lite,
                       clock: _oceanClock,
                     ),
                   ),
@@ -197,6 +201,7 @@ class _PhoneScreen extends StatelessWidget {
   final SeasonalState state;
   final double hour;
   final double timeOffset;
+  final bool lite;
   final ValueNotifier<double> clock;
 
   const _PhoneScreen({
@@ -204,6 +209,7 @@ class _PhoneScreen extends StatelessWidget {
     required this.hour,
     required this.clock,
     this.timeOffset = 0,
+    this.lite = false,
   });
 
   @override
@@ -230,6 +236,7 @@ class _PhoneScreen extends StatelessWidget {
                 logoCenter: Offset(colors.sunX, 1 - colors.sunY),
                 night: colors.nightFactor,
                 timeOffset: timeOffset,
+                lite: lite,
                 clock: clock,
               ),
             ),

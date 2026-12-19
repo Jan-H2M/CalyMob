@@ -40,6 +40,13 @@ class SeasonalOverlay extends StatefulWidget {
   /// Hauteur de la barre d'état / encoche : la guirlande passe juste dessous.
   final double topInset;
 
+  /// Version allégée pour les téléphones qui ne suivent pas : moins de
+  /// flocons, pas de halos, pas de boules ni de glaçons, feu d'artifice réduit.
+  final bool lite;
+
+  /// Appelé à chaque image dessinée (mesure de fluidité).
+  final VoidCallback? onPaint;
+
   /// Horloge de l'océan (voir OceanBackground.clock). Quand elle est fournie,
   /// la glace, le bateau et la neige suivent exactement la même vague que le
   /// shader ; sinon la couche utilise sa propre horloge.
@@ -58,6 +65,8 @@ class SeasonalOverlay extends StatefulWidget {
     this.waveAmp = 0.045,
     this.waveSpeed = 0.7,
     this.topInset = 0,
+    this.lite = false,
+    this.onPaint,
     this.clock,
     this.timeOffset = 0,
   });
@@ -108,6 +117,8 @@ class _SeasonalOverlayState extends State<SeasonalOverlay>
             time: widget.clock ?? _time,
             offset: widget.timeOffset,
             topInset: widget.topInset,
+            lite: widget.lite,
+            onPaint: widget.onPaint,
             state: widget.state,
             logoCenter: widget.logoCenter,
             logoSize: widget.logoSize,
@@ -232,6 +243,8 @@ class _SeasonalPainter extends CustomPainter {
   /// Décalage appliqué aux autres animations uniquement.
   final double offset;
   final double topInset;
+  final bool lite;
+  final VoidCallback? onPaint;
   final SeasonalState state;
   final Offset? logoCenter;
   final double logoSize;
@@ -244,6 +257,8 @@ class _SeasonalPainter extends CustomPainter {
     required this.time,
     required this.offset,
     required this.topInset,
+    required this.lite,
+    required this.onPaint,
     required this.state,
     required this.logoCenter,
     required this.logoSize,
@@ -274,6 +289,7 @@ class _SeasonalPainter extends CustomPainter {
   @override
   void paint(Canvas canvas, Size size) {
     if (size.isEmpty) return;
+    onPaint?.call();
     final t = time.value + offset;
     final live = sky?.call();
     final center = live?.center ?? logoCenter;
@@ -303,7 +319,7 @@ class _SeasonalPainter extends CustomPainter {
       final tint = (0.44 * _night).clamp(0.0, 1.0);
       final alpha = (0.45 + 0.55 * intensity).clamp(0.45, 1.0);
       // En plein jour il n'y a rien à atténuer : pas de calque.
-      final layered = alpha < 0.99 || tint > 0.01;
+      final layered = !lite && (alpha < 0.99 || tint > 0.01);
       if (layered) {
         canvas.saveLayer(
           Rect.fromCircle(center: logo, radius: logoSize * 1.3),
@@ -336,21 +352,23 @@ class _SeasonalPainter extends CustomPainter {
     final c = Offset(size.width * (left ? 0.20 : 0.80), size.height * 0.19);
     final twinkle = 0.92 + 0.08 * sin(t * 1.7) + 0.03 * sin(t * 4.1);
     final radius = (7 + 11 * state.star) * twinkle;
-    // Halo en deux couches, très doux.
-    canvas.drawCircle(
-      c,
-      radius * 2.6,
-      Paint()
-        ..color = const Color(0xFFFFF3C4).withValues(alpha: 0.10 * visible)
-        ..maskFilter = MaskFilter.blur(BlurStyle.normal, radius * 1.6),
-    );
-    canvas.drawCircle(
-      c,
-      radius * 0.9,
-      Paint()
-        ..color = const Color(0xFFFFFBEA).withValues(alpha: 0.35 * visible)
-        ..maskFilter = MaskFilter.blur(BlurStyle.normal, radius * 0.5),
-    );
+    // Halo en deux couches, très doux (pas en version allégée).
+    if (!lite) {
+      canvas.drawCircle(
+        c,
+        radius * 2.6,
+        Paint()
+          ..color = const Color(0xFFFFF3C4).withValues(alpha: 0.10 * visible)
+          ..maskFilter = MaskFilter.blur(BlurStyle.normal, radius * 1.6),
+      );
+      canvas.drawCircle(
+        c,
+        radius * 0.9,
+        Paint()
+          ..color = const Color(0xFFFFFBEA).withValues(alpha: 0.35 * visible)
+          ..maskFilter = MaskFilter.blur(BlurStyle.normal, radius * 0.5),
+      );
+    }
     // Rayons fins qui s'estompent : un trait dégradé par branche.
     void ray(double angle, double length, double width) {
       final end = c + Offset(cos(angle) * length, sin(angle) * length);
@@ -393,7 +411,7 @@ class _SeasonalPainter extends CustomPainter {
     final ahead = path(u + 0.01);
     final heading = atan2(ahead.dy - pos.dy, ahead.dx - pos.dx);
     // Poussière d'étoiles dans le sillage.
-    for (var i = 0; i < 26; i++) {
+    for (var i = 0; i < (lite ? 0 : 26); i++) {
       final back = 0.012 + i * 0.011;
       if (u - back < 0) break;
       final p = path(u - back) +
@@ -553,7 +571,7 @@ class _SeasonalPainter extends CustomPainter {
 
   // ---------------------------------------------------------------- neige
   void _paintSnow(Canvas canvas, Size size, double t) {
-    final count = (18 + 110 * state.snow).round();
+    final count = ((18 + 110 * state.snow) * (lite ? 0.45 : 1)).round();
     final paint = Paint()..style = PaintingStyle.fill;
     final arm = Paint()
       ..style = PaintingStyle.stroke
@@ -576,7 +594,7 @@ class _SeasonalPainter extends CustomPainter {
         continue;
       }
       final alpha = (0.22 + 0.62 * depth) * melt;
-      if (depth > 0.80) {
+      if (depth > 0.80 && !lite) {
         // Les plus proches : cristal à six branches, avec barbules.
         arm
           ..color = Colors.white.withValues(alpha: alpha)
@@ -598,7 +616,7 @@ class _SeasonalPainter extends CustomPainter {
       } else {
         paint
           ..color = Colors.white.withValues(alpha: alpha)
-          ..maskFilter = depth < 0.25
+          ..maskFilter = !lite && depth < 0.25
               ? const MaskFilter.blur(BlurStyle.normal, 0.8)
               : null;
         canvas.drawCircle(Offset(x, y), radius, paint);
@@ -653,6 +671,7 @@ class _SeasonalPainter extends CustomPainter {
         ..strokeWidth = 0.8 + 1.4 * ice
         ..color = Colors.white.withValues(alpha: 0.35 + 0.40 * ice),
     );
+    if (lite) return; // version allégée : le liseré seul
     final floes = 2 + (3 * ice).round();
     for (var i = 0; i < floes; i++) {
       final drift = (_hash(i, 21) + t * 0.003 * (0.5 + _hash(i, 22))) % 1.0;
@@ -708,7 +727,7 @@ class _SeasonalPainter extends CustomPainter {
     final cx = size.width * 0.5;
     final baseY = size.height - 2;
     final height = size.height * 0.485 * g;
-    final levels = (5 + 15 * g).round();
+    final levels = (lite ? 4 + 7 * g : 5 + 15 * g).round();
     final maxHalf = size.width * 0.25 * (0.5 + 0.5 * g);
     // La tige ondule comme une algue dans le courant.
     Offset spine(double k) => Offset(
@@ -721,16 +740,18 @@ class _SeasonalPainter extends CustomPainter {
       width: maxHalf * 2.6,
       height: height * 1.15,
     );
-    canvas.drawOval(
-      glow,
-      Paint()
-        ..shader = RadialGradient(
-          colors: [
-            const Color(0xFF7CE0B0).withValues(alpha: 0.10),
-            const Color(0xFF7CE0B0).withValues(alpha: 0),
-          ],
-        ).createShader(glow),
-    );
+    if (!lite) {
+      canvas.drawOval(
+        glow,
+        Paint()
+          ..shader = RadialGradient(
+            colors: [
+              const Color(0xFF7CE0B0).withValues(alpha: 0.10),
+              const Color(0xFF7CE0B0).withValues(alpha: 0),
+            ],
+          ).createShader(glow),
+      );
+    }
     final stalk = Path()..moveTo(cx, baseY);
     for (var i = 1; i <= 28; i++) {
       final p = spine(i / 28);
@@ -781,16 +802,18 @@ class _SeasonalPainter extends CustomPainter {
             ).createShader(Rect.fromPoints(attach, tip)),
         );
         // Nervure claire, très fine.
-        canvas.drawPath(
-          Path()
-            ..moveTo(attach.dx, attach.dy + drop * 0.12)
-            ..quadraticBezierTo((ctrlTop.dx + ctrlBottom.dx) / 2,
-                (ctrlTop.dy + ctrlBottom.dy) / 2 - 1, tip.dx, tip.dy),
-          Paint()
-            ..style = PaintingStyle.stroke
-            ..strokeWidth = 0.6
-            ..color = Colors.white.withValues(alpha: 0.16),
-        );
+        if (!lite) {
+          canvas.drawPath(
+            Path()
+              ..moveTo(attach.dx, attach.dy + drop * 0.12)
+              ..quadraticBezierTo((ctrlTop.dx + ctrlBottom.dx) / 2,
+                  (ctrlTop.dy + ctrlBottom.dy) / 2 - 1, tip.dx, tip.dy),
+            Paint()
+              ..style = PaintingStyle.stroke
+              ..strokeWidth = 0.6
+              ..color = Colors.white.withValues(alpha: 0.16),
+          );
+        }
         if (state.baubles && i % 3 == (side > 0 ? 1 : 2) && k < 0.9) {
           ornaments.add((tip + const Offset(0, 3.2), (i ~/ 3).isEven));
         }
@@ -801,13 +824,15 @@ class _SeasonalPainter extends CustomPainter {
           ? const Color(0xFFFFCF5C)
           : const Color(0xFFE0524E);
       final pulse = 0.75 + 0.25 * sin(t * 1.3 + pos.dx * 0.1);
-      canvas.drawCircle(
-        pos,
-        5.5,
-        Paint()
-          ..color = base.withValues(alpha: 0.22 * pulse)
-          ..maskFilter = const MaskFilter.blur(BlurStyle.normal, 3.5),
-      );
+      if (!lite) {
+        canvas.drawCircle(
+          pos,
+          5.5,
+          Paint()
+            ..color = base.withValues(alpha: 0.22 * pulse)
+            ..maskFilter = const MaskFilter.blur(BlurStyle.normal, 3.5),
+        );
+      }
       canvas.drawCircle(
         pos,
         2.5,
@@ -840,13 +865,15 @@ class _SeasonalPainter extends CustomPainter {
       }
     }
     star.close();
-    canvas.drawCircle(
-      c,
-      17,
-      Paint()
-        ..color = const Color(0xFFFFC27A).withValues(alpha: 0.28)
-        ..maskFilter = const MaskFilter.blur(BlurStyle.normal, 9),
-    );
+    if (!lite) {
+      canvas.drawCircle(
+        c,
+        17,
+        Paint()
+          ..color = const Color(0xFFFFC27A).withValues(alpha: 0.28)
+          ..maskFilter = const MaskFilter.blur(BlurStyle.normal, 9),
+      );
+    }
     canvas.drawPath(
       star,
       Paint()
@@ -869,6 +896,7 @@ class _SeasonalPainter extends CustomPainter {
 
   // --------------------------------------------- bulles = boules de Noël
   void _paintBaubles(Canvas canvas, Size size, double t) {
+    if (lite) return;
     const palette = [Color(0xFFD9534F), Color(0xFFF2C14E), Color(0xFF3FA36C)];
     for (var i = 0; i < 8; i++) {
       final sway = sin(t * (0.4 + 0.5 * _hash(i, 31)) + i) * 8;
@@ -943,7 +971,8 @@ class _SeasonalPainter extends CustomPainter {
         2.5 + 8 * age,
         Paint()
           ..color = Colors.white.withValues(alpha: 0.42 * (1 - age) * (1 - age))
-          ..maskFilter = MaskFilter.blur(BlurStyle.normal, 1.5 + 4 * age),
+          ..maskFilter =
+              lite ? null : MaskFilter.blur(BlurStyle.normal, 1.5 + 4 * age),
       );
     }
     canvas.save();
@@ -1091,13 +1120,15 @@ class _SeasonalPainter extends CustomPainter {
       if (lit) {
         final twinkle =
             0.78 + 0.22 * sin(t * (1.1 + 0.8 * _hash(i, 7)) + i * 1.3);
-        canvas.drawCircle(
-          const Offset(0, 6.2),
-          9,
-          Paint()
-            ..color = base.withValues(alpha: 0.26 * twinkle)
-            ..maskFilter = const MaskFilter.blur(BlurStyle.normal, 6),
-        );
+        if (!lite) {
+          canvas.drawCircle(
+            const Offset(0, 6.2),
+            9,
+            Paint()
+              ..color = base.withValues(alpha: 0.26 * twinkle)
+              ..maskFilter = const MaskFilter.blur(BlurStyle.normal, 6),
+          );
+        }
         canvas.drawOval(
           bulb,
           Paint()
@@ -1384,7 +1415,7 @@ class _SeasonalPainter extends CustomPainter {
     // Un feu d'artifice ne se voit que sur un ciel sombre : rien en plein jour.
     final strength = state.fireworks * ((_night - 0.25) / 0.45).clamp(0.0, 1.0);
     if (strength < 0.05) return;
-    final bursts = (2 + 4 * strength).round();
+    final bursts = lite ? 2 : (2 + 4 * strength).round();
     const palette = [
       Color(0xFFFFD98A),
       Color(0xFFFF9FBF),
@@ -1424,8 +1455,8 @@ class _SeasonalPainter extends CustomPainter {
       final k = (age - launch) / (1 - launch);
       final reach = (34 + 46 * _hash(seed, 14)) * (willow ? 0.8 : 1.0);
       final gravity = willow ? 95.0 : 40.0;
-      final count = willow ? 22 : 30;
-      if (k < 0.10) {
+      final count = lite ? 14 : (willow ? 22 : 30);
+      if (k < 0.10 && !lite) {
         // Éclair bref au moment de l'éclatement.
         canvas.drawCircle(
           c,
@@ -1435,18 +1466,20 @@ class _SeasonalPainter extends CustomPainter {
             ..maskFilter = const MaskFilter.blur(BlurStyle.normal, 10),
         );
       }
-      canvas.drawCircle(
-        c,
-        reach * 0.9,
-        Paint()
-          ..color = color.withValues(alpha: 0.06 * (1 - k))
-          ..maskFilter = const MaskFilter.blur(BlurStyle.normal, 22),
-      );
+      if (!lite) {
+        canvas.drawCircle(
+          c,
+          reach * 0.9,
+          Paint()
+            ..color = color.withValues(alpha: 0.06 * (1 - k))
+            ..maskFilter = const MaskFilter.blur(BlurStyle.normal, 22),
+        );
+      }
       for (var r = 0; r < count; r++) {
         final a = r * 2 * pi / count + _hash(seed, 15) * 0.8;
         final v = reach * (0.72 + 0.28 * _hash(seed + r * 7, 16));
         // Chaque étincelle laisse une traîne de points qui rapetissent.
-        const trail = 8;
+        final trail = lite ? 3 : 8;
         for (var j = 0; j < trail; j++) {
           final kk = k - j * (willow ? 0.022 : 0.016);
           if (kk <= 0) break;
@@ -1480,5 +1513,6 @@ class _SeasonalPainter extends CustomPainter {
       old.offset != offset ||
       old.waveAmp != waveAmp ||
       old.waveSpeed != waveSpeed ||
-      old.topInset != topInset;
+      old.topInset != topInset ||
+      old.lite != lite;
 }
