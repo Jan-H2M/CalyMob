@@ -1,1 +1,1 @@
-De locatie van een bestaand evenement wijzigen. Een evenement zonder inschrijvingen verwijderen.
+De locatie van een evenement wijzigen, een evenement zonder inschrijvingen verwijderen, en een startscherm in feeststemming.
