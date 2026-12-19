@@ -35,14 +35,14 @@ to production project `calycompta` on 2026-12-01 at 07:15:11 Europe/Brussels
 signed-in users can still read `settings/app_version`. This app release does
 not redeploy Firestore rules and does not write `settings/app_version`.
 
-## Release candidate — 1.31.4 (563)
+## Release candidate — 1.31.5 (564)
 
 1.31.4 (563) was built but never submitted to any store. On 2026-12-19 at
 22:12 Europe/Brussels Jan tested event removal on 1.31.3 (iOS) and reported
 that the small bin icon in the detail app bar was almost invisible; he asked
 for a clear button inside the edit screen, at the bottom near the status, and
 had said at 22:05 to stop the store submission if something still had to
-change. 1.31.4 replaces the app-bar bin with a full-width « Supprimer
+change. 1.31.5 replaces the app-bar bin with a full-width « Supprimer
 l'événement » button under the status in the edit screen; the removal checks
 (no active registrations, confirmation) are unchanged. Otherwise identical to
 1.31.4. Same French notes.
