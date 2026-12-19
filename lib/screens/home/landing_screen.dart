@@ -11,6 +11,7 @@ import '../../services/app_update_service.dart';
 import '../../services/avatar_nudge_service.dart';
 import '../../services/sensitive_info_service.dart';
 import '../../seasonal/seasonal_overlay.dart';
+import '../../seasonal/seasonal_quality.dart';
 import '../../seasonal/seasonal_schedule.dart';
 import '../../utils/club_role_utils.dart';
 import '../../utils/solar_time.dart';
@@ -61,12 +62,22 @@ class _LandingScreenState extends State<LandingScreen>
   Timer? _seasonTimer;
   final ValueNotifier<double> _oceanClock = ValueNotifier(0);
 
+  // Mesure la fluidité réelle : un téléphone qui ne suit pas passe tout seul
+  // en version allégée de la couche de fêtes.
+  final SeasonalQuality _seasonQuality = SeasonalQuality();
+
   @override
   void initState() {
     super.initState();
     WidgetsBinding.instance.addObserver(this);
     _seasonTimer =
         Timer.periodic(const Duration(minutes: 1), (_) => _refreshSeason());
+    _seasonQuality.addListener(_onSeasonQualityChanged);
+    if (_season.active) {
+      _seasonQuality.load().then((_) {
+        if (mounted) _seasonQuality.startMeasuring();
+      });
+    }
     _loadVersionInfo();
     _loadOceanParams();
     WidgetsBinding.instance.addPostFrameCallback((_) {
@@ -88,6 +99,10 @@ class _LandingScreenState extends State<LandingScreen>
     if (mounted && next != _season) setState(() => _season = next);
   }
 
+  void _onSeasonQualityChanged() {
+    if (mounted) setState(() {});
+  }
+
   double _oceanHour() => (_oceanParams != null && !_oceanParams!.useRealTime)
       ? _oceanParams!.fixedHour
       : SolarTime.currentTableHour();
@@ -106,6 +121,8 @@ class _LandingScreenState extends State<LandingScreen>
   void dispose() {
     WidgetsBinding.instance.removeObserver(this);
     _seasonTimer?.cancel();
+    _seasonQuality.removeListener(_onSeasonQualityChanged);
+    _seasonQuality.dispose();
     _oceanClock.dispose();
     super.dispose();
   }
@@ -330,6 +347,11 @@ class _LandingScreenState extends State<LandingScreen>
               );
             },
             topInset: MediaQuery.of(context).padding.top,
+            // Allégé si le téléphone ne suit pas, ou si l'utilisateur a
+            // demandé moins d'animations dans les réglages du téléphone.
+            lite: _seasonQuality.lite ||
+                MediaQuery.of(context).disableAnimations,
+            onPaint: _seasonQuality.markPainted,
             waveAmp: _oceanParams?.waveAmp ?? 0.045,
             waveSpeed: _oceanParams?.waveSpeed ?? 0.7,
           ),

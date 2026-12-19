@@ -9,6 +9,7 @@ void main() {
     SeasonalState state, {
     Size size = const Size(390, 844),
     double night = 1,
+    bool lite = false,
   }) async {
     final clock = ValueNotifier<double>(3.7);
     addTearDown(clock.dispose);
@@ -21,6 +22,7 @@ void main() {
             child: SeasonalOverlay(
               state: state,
               clock: clock,
+              lite: lite,
               sky: () => (
                 center: const Offset(0.3, 0.2),
                 night: night,
@@ -42,8 +44,12 @@ void main() {
       for (final hour in [3, 12, 21]) {
         final state =
             SeasonalSchedule.at(DateTime(day.year, day.month, day.day, hour));
-        await pumpOverlay(tester, state, night: hour == 12 ? 0 : 1);
-        expect(tester.takeException(), isNull, reason: '$day $hour h');
+        for (final lite in [false, true]) {
+          await pumpOverlay(tester, state,
+              night: hour == 12 ? 0 : 1, lite: lite);
+          expect(tester.takeException(), isNull,
+              reason: '$day $hour h lite=$lite');
+        }
       }
     }
   });
