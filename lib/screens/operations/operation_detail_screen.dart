@@ -2228,27 +2228,25 @@ class _OperationDetailScreenState extends State<OperationDetailScreen>
               icon: const Icon(Icons.edit, color: Colors.white, size: 22),
               tooltip: 'Modifier l\'événement',
               onPressed: () async {
-                final result = await Navigator.push<bool>(
+                final result = await Navigator.push<Object>(
                   context,
                   MaterialPageRoute(
                     builder: (_) => EditEventScreen(
                       operation: operation,
                       clubId: widget.clubId,
+                      canDelete: _canDeleteEvent(operation),
                     ),
                   ),
                 );
-                // Refresh si des changements ont été enregistrés
-                if (result == true && mounted) {
+                if (!mounted) return;
+                if (result == EditEventScreen.deleteRequested) {
+                  // Suppression demandée depuis le bas de l'écran d'édition.
+                  await _handleDeleteEvent(operation);
+                } else if (result == true) {
+                  // Refresh si des changements ont été enregistrés
                   _loadOperation();
                 }
               },
-            ),
-          if (operation != null && _canDeleteEvent(operation))
-            IconButton(
-              icon: const Icon(Icons.delete_outline,
-                  color: Colors.white, size: 22),
-              tooltip: 'Supprimer l\'événement',
-              onPressed: () => _handleDeleteEvent(operation),
             ),
           // Scanner button — hidden for dive events (auto-presence on payment).
           // For sorties, presence still needs to be marked manually so we

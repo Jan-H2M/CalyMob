@@ -37,6 +37,18 @@ not redeploy Firestore rules and does not write `settings/app_version`.
 
 ## Release candidate — 1.31.4 (563)
 
+1.31.4 (563) was built but never submitted to any store. On 2026-12-19 at
+22:12 Europe/Brussels Jan tested event removal on 1.31.3 (iOS) and reported
+that the small bin icon in the detail app bar was almost invisible; he asked
+for a clear button inside the edit screen, at the bottom near the status, and
+had said at 22:05 to stop the store submission if something still had to
+change. 1.31.4 replaces the app-bar bin with a full-width « Supprimer
+l'événement » button under the status in the edit screen; the removal checks
+(no active registrations, confirmation) are unchanged. Otherwise identical to
+1.31.4. Same French notes.
+
+## Release candidate — 1.31.4 (563)
+
 1.31.3 (562) was approved by Apple and went live on the App Store on
 2026-12-19 at 21:17 Europe/Brussels; `settings/app_version` was set to 1.31.3
 at 21:41 (minSupportedVersion 1.30.10 since the same evening). Android never
