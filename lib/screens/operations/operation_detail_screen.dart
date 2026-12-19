@@ -148,16 +148,18 @@ class _OperationDetailScreenState extends State<OperationDetailScreen>
     return role == 'admin';
   }
 
-  /// Duik-events mogen door de huidige organisator of door beheerders worden
-  /// gewist. Dit volgt de Firestore-regels: gewone members enkel voor hun eigen
-  /// `organisateur_id`, admin voor alle events.
-  bool _canDeleteDiveEvent(Operation operation) {
-    if (operation.categorie != 'plongee') return false;
+  /// Supprimer un événement : le responsable actuel, le créateur ou un admin,
+  /// pour une plongée comme pour une sortie. Aligné sur firestore.rules
+  /// (statut `supprime`) et sur canDeleteOperation() de CalyCompta.
+  bool _canDeleteEvent(Operation operation) {
+    if (operation.statut == 'supprime') return false;
     if (_isCurrentUserResponsable(operation)) return true;
-    final memberProvider = context.read<MemberProvider>();
-    final role = memberProvider.appRole?.toLowerCase();
-    return role == 'admin';
+    if (_isCurrentUserCreator(operation)) return true;
+    return _isCurrentUserAdmin;
   }
+
+  bool get _isCurrentUserAdmin =>
+      context.read<MemberProvider>().appRole?.toLowerCase() == 'admin';
 
   /// Check if the current user is the responsable (organisateur) currently
   /// assigned to the event. Distinct from `_isCurrentUserCreator`, which
@@ -284,10 +286,10 @@ class _OperationDetailScreenState extends State<OperationDetailScreen>
 
     final operationLoaded =
         await context.read<OperationProvider>().selectOperation(
-          widget.clubId,
-          widget.operationId,
-          userId,
-        );
+              widget.clubId,
+              widget.operationId,
+              userId,
+            );
 
     // Fix Sentry CALYMOB-1S/19/Q (2026-07-19): na de await kan het scherm al
     // gesloten zijn — State.context gooit dan een null-check TypeError.
@@ -739,23 +741,49 @@ class _OperationDetailScreenState extends State<OperationDetailScreen>
         : authProvider.displayName ??
             authProvider.currentUser?.email ??
             'Organisateur';
+
+    final int inscriptions;
+    try {
+      inscriptions = await _operationService.countActiveInscriptions(
+        widget.clubId,
+        widget.operationId,
+      );
+    } catch (e) {
+      if (!mounted) return;
+      ScaffoldMessenger.of(context).showSnackBar(
+        const SnackBar(
+          content: Text(
+            'Impossible de vérifier les inscriptions. Réessayez avec une connexion.',
+          ),
+          backgroundColor: Colors.red,
+        ),
+      );
+      return;
+    }
+    if (!mounted) return;
+
+    if (inscriptions > 0) {
+      await _explainDeleteBlocked(operation, inscriptions, actorId, actorName);
+      return;
+    }
+
     final confirmed = await showDialog<bool>(
       context: context,
       builder: (dialogContext) => AlertDialog(
-        title: const Text('Annuler cette plongée ?'),
+        title: const Text('Supprimer cet événement ?'),
         content: Text(
-          'L\'événement "${operation.titre}" sera annulé. Ses inscriptions, paiements, messages, palanquées et tout le journal resteront conservés.',
+          'L\'événement "${operation.titre}" n\'a aucune inscription. Il disparaîtra de CalyMob et de CalyCompta pour tout le monde. Cette action ne peut pas être annulée depuis l\'application.',
         ),
         actions: [
           TextButton(
             onPressed: () => Navigator.pop(dialogContext, false),
-            child: const Text('Annuler'),
+            child: const Text('Garder'),
           ),
           TextButton.icon(
             onPressed: () => Navigator.pop(dialogContext, true),
             icon: const Icon(Icons.delete_outline, color: Colors.red),
             label: const Text(
-              'Annuler la plongée',
+              'Supprimer',
               style: TextStyle(color: Colors.red),
             ),
           ),
@@ -766,7 +794,7 @@ class _OperationDetailScreenState extends State<OperationDetailScreen>
     if (confirmed != true || !mounted) return;
 
     try {
-      await _operationService.deleteOperation(
+      await _operationService.removeOperation(
         clubId: widget.clubId,
         operationId: widget.operationId,
         actorId: actorId,
@@ -776,7 +804,75 @@ class _OperationDetailScreenState extends State<OperationDetailScreen>
       if (!mounted) return;
       ScaffoldMessenger.of(context).showSnackBar(
         const SnackBar(
-          content: Text('Plongée annulée — historique conservé'),
+          content: Text('Événement supprimé'),
+          backgroundColor: Colors.green,
+        ),
+      );
+      Navigator.pop(context, true);
+    } on OperationHasInscriptionsException catch (e) {
+      // Quelqu'un s'est inscrit entre la vérification et la confirmation.
+      if (!mounted) return;
+      await _explainDeleteBlocked(operation, e.count, actorId, actorName);
+    } catch (e) {
+      if (!mounted) return;
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(
+          content: Text('Erreur suppression: $e'),
+          backgroundColor: Colors.red,
+        ),
+      );
+    }
+  }
+
+  /// Explique pourquoi la suppression est refusée et propose l'annulation à
+  /// ceux qui ont le droit d'annuler (responsable actuel ou admin).
+  Future<void> _explainDeleteBlocked(
+    Operation operation,
+    int inscriptions,
+    String actorId,
+    String actorName,
+  ) async {
+    final canCancel = operation.statut != 'annule' &&
+        (_isCurrentUserResponsable(operation) || _isCurrentUserAdmin);
+    final label =
+        inscriptions == 1 ? '1 inscription' : '$inscriptions inscriptions';
+    final cancel = await showDialog<bool>(
+      context: context,
+      builder: (dialogContext) => AlertDialog(
+        title: const Text('Suppression impossible'),
+        content: Text(
+          'Cet événement compte $label. Un événement avec des inscriptions ne peut pas être supprimé : les membres inscrits et leurs paiements doivent rester visibles.\n\n'
+          '${canCancel ? 'Vous pouvez l\'annuler : il reste affiché comme « annulé » et tout l\'historique est conservé.' : operation.statut == 'annule' ? 'Il est déjà annulé et reste affiché comme tel.' : 'Seul le responsable de l\'événement ou un administrateur peut l\'annuler.'}',
+        ),
+        actions: [
+          TextButton(
+            onPressed: () => Navigator.pop(dialogContext, false),
+            child: const Text('Fermer'),
+          ),
+          if (canCancel)
+            TextButton(
+              onPressed: () => Navigator.pop(dialogContext, true),
+              child: const Text(
+                'Annuler l\'événement',
+                style: TextStyle(color: Colors.red),
+              ),
+            ),
+        ],
+      ),
+    );
+    if (cancel != true || !mounted) return;
+
+    try {
+      await _operationService.deleteOperation(
+        clubId: widget.clubId,
+        operationId: widget.operationId,
+        actorId: actorId,
+        actorName: actorName,
+      );
+      if (!mounted) return;
+      ScaffoldMessenger.of(context).showSnackBar(
+        const SnackBar(
+          content: Text('Événement annulé — historique conservé'),
           backgroundColor: Colors.green,
         ),
       );
@@ -2134,11 +2230,11 @@ class _OperationDetailScreenState extends State<OperationDetailScreen>
                 }
               },
             ),
-          if (operation != null && _canDeleteDiveEvent(operation))
+          if (operation != null && _canDeleteEvent(operation))
             IconButton(
               icon: const Icon(Icons.delete_outline,
                   color: Colors.white, size: 22),
-              tooltip: 'Supprimer la plongée',
+              tooltip: 'Supprimer l\'événement',
               onPressed: () => _handleDeleteEvent(operation),
             ),
           // Scanner button — hidden for dive events (auto-presence on payment).
@@ -2268,10 +2364,10 @@ class _OperationDetailScreenState extends State<OperationDetailScreen>
                                     ),
                                     if (_organisateurProfile != null &&
                                         canDisplayOrganizerPhone(
-                                          sharePhone: _organisateurProfile!
-                                              .sharePhone,
-                                          phoneNumber: _organisateurProfile!
-                                              .phoneNumber,
+                                          sharePhone:
+                                              _organisateurProfile!.sharePhone,
+                                          phoneNumber:
+                                              _organisateurProfile!.phoneNumber,
                                         )) ...[
                                       const SizedBox(width: 12),
                                       GestureDetector(

@@ -271,6 +271,16 @@ class PaymentMethodNotAllowedException implements Exception {
 }
 
 /// Service de gestion des opérations (événements)
+/// Levée quand on tente de supprimer un événement qui a des inscriptions.
+class OperationHasInscriptionsException implements Exception {
+  final int count;
+  const OperationHasInscriptionsException(this.count);
+
+  @override
+  String toString() =>
+      'Suppression impossible : $count inscription(s) sur cet événement.';
+}
+
 class OperationService {
   final FirebaseFirestore _firestore;
   final FirebaseFunctions? _injectedFunctions;
@@ -1035,7 +1045,8 @@ class OperationService {
         .where('membre_id', isEqualTo: userId)
         .get();
     final activeDocuments = snapshot.docs
-        .where((document) => document.data()['registration_status'] != 'canceled')
+        .where(
+            (document) => document.data()['registration_status'] != 'canceled')
         .toList()
       ..sort(_compareCanonicalUserInscriptions);
     if (activeDocuments.isEmpty) return null;
@@ -1681,6 +1692,54 @@ class OperationService {
       debugPrint('❌ Erreur annulation opération: $e');
       rethrow;
     }
+  }
+
+  /// Nombre d'inscriptions non annulées (liste d'attente comprise).
+  ///
+  /// Contrairement à [countParticipants], une erreur de lecture est propagée :
+  /// l'appelant ne doit jamais conclure « aucune inscription » sur un échec.
+  Future<int> countActiveInscriptions(
+    String clubId,
+    String operationId,
+  ) async {
+    final snapshot = await _firestore
+        .collection('clubs/$clubId/operations/$operationId/inscriptions')
+        .get();
+    return snapshot.docs
+        .where((doc) => doc.data()['registration_status'] != 'canceled')
+        .length;
+  }
+
+  /// Retirer définitivement un événement des listes (statut `supprime`).
+  ///
+  /// Refusé dès qu'une inscription non annulée existe : un événement avec des
+  /// inscrits s'annule, il ne se supprime pas. Le document reste en base comme
+  /// parent de son historique ; il n'apparaît plus dans CalyMob ni CalyCompta.
+  Future<void> removeOperation({
+    required String clubId,
+    required String operationId,
+    required String actorId,
+    required String actorName,
+  }) async {
+    final count = await countActiveInscriptions(clubId, operationId);
+    if (count > 0) throw OperationHasInscriptionsException(count);
+    final appVersion = await _appVersion();
+    // Champs limités à ceux que firestore.rules autorise pour une suppression
+    // par l'organisateur ou le créateur.
+    await _firestore
+        .collection('clubs/$clubId/operations')
+        .doc(operationId)
+        .update({
+      'statut': 'supprime',
+      'updated_at': FieldValue.serverTimestamp(),
+      'canceled_at': FieldValue.serverTimestamp(),
+      'canceled_by': actorId,
+      'canceled_by_name': actorName,
+      'canceled_by_role': 'organizer',
+      'canceled_source': 'calymob',
+      if (appVersion != null) 'canceled_app_version': appVersion,
+      'canceled_reason': 'explicit_event_removal',
+    });
   }
 
   /// Créer une opération/événement dans Firestore

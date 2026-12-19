@@ -3,6 +3,7 @@ import 'package:flutter/material.dart';
 import 'package:provider/provider.dart';
 import 'package:intl/intl.dart';
 import '../../config/app_colors.dart';
+import '../../models/dive_location.dart';
 import '../../models/operation.dart';
 import '../../models/supplement.dart';
 import '../../models/tariff.dart';
@@ -12,6 +13,7 @@ import '../../providers/member_provider.dart';
 import '../../services/operation_service.dart';
 import '../../utils/event_edit_safety.dart';
 import '../../utils/member_name.dart';
+import 'event_location_picker_screen.dart';
 import 'event_tariff_editor.dart';
 import 'payment_rules_section.dart';
 
@@ -59,6 +61,13 @@ class _EditEventScreenState extends State<EditEventScreen> {
   bool _saving = false;
   bool _hasChanges = false;
 
+  // Lieu de plongée. `_lieuChanged` évite de réécrire lieu/lieu_id quand
+  // l'utilisateur n'y a pas touché (anciens événements sans lieu_id).
+  String? _lieuName;
+  String? _lieuId;
+  bool _lieuChanged = false;
+  bool _changingLocation = false;
+
   // Responsable (organisateur) — can be reassigned by admins or the original
   // creator. When updated, we rewrite both organisateur_id and
   // organisateur_nom so the phone-number lookup (which uses organisateur_id)
@@ -86,6 +95,8 @@ class _EditEventScreenState extends State<EditEventScreen> {
     _dateFin = op.dateFin;
     _registrationDeadline = op.registrationDeadline;
     _statut = op.statut;
+    _lieuName = op.lieu;
+    _lieuId = op.lieuId;
     _organisateurId = op.organisateurId;
     _organisateurNom = op.organisateurNom;
     _priceTbd = op.priceTbd;
@@ -314,6 +325,118 @@ class _EditEventScreenState extends State<EditEventScreen> {
   }
 
   // ============================================================
+  // LIEU
+  // ============================================================
+
+  /// Choisir un autre lieu. Le lieu est toujours remplacé ; le titre, la
+  /// description et les tarifs ne le sont que si l'utilisateur le demande, et
+  /// les tarifs jamais quand des membres sont déjà inscrits aux tarifs actuels.
+  Future<void> _changeLocation() async {
+    if (_changingLocation) return;
+    final location = await Navigator.push<DiveLocation>(
+      context,
+      MaterialPageRoute(
+        builder: (_) => EventLocationPickerScreen(
+          clubId: widget.clubId,
+          currentLocationId: _lieuId,
+        ),
+      ),
+    );
+    if (location == null || !mounted) return;
+
+    setState(() => _changingLocation = true);
+    int? inscriptions;
+    try {
+      inscriptions = await _operationService.countActiveInscriptions(
+        widget.clubId,
+        widget.operation.id,
+      );
+    } catch (_) {
+      // Sans certitude sur les inscriptions, on ne propose pas de toucher
+      // aux tarifs.
+      inscriptions = null;
+    }
+    if (!mounted) return;
+    setState(() => _changingLocation = false);
+
+    final canReplaceTariffs = inscriptions == 0;
+    final choice = await showDialog<String>(
+      context: context,
+      builder: (dialogContext) => AlertDialog(
+        title: Text('Lieu : ${location.name}'),
+        content: Text(
+          canReplaceTariffs
+              ? 'Voulez-vous aussi reprendre le titre, la description et les tarifs de ce lieu ?'
+              : inscriptions == null
+                  ? 'Voulez-vous aussi reprendre le titre et la description de ce lieu ? Les inscriptions n\'ont pas pu être vérifiées : les tarifs actuels sont conservés.'
+                  : 'Voulez-vous aussi reprendre le titre et la description de ce lieu ? Les tarifs actuels sont conservés, car des membres sont déjà inscrits.',
+        ),
+        actions: [
+          TextButton(
+            onPressed: () => Navigator.pop(dialogContext),
+            child: const Text('Annuler'),
+          ),
+          TextButton(
+            onPressed: () => Navigator.pop(dialogContext, 'lieu'),
+            child: const Text('Lieu uniquement'),
+          ),
+          TextButton(
+            onPressed: () => Navigator.pop(dialogContext, 'tout'),
+            child: Text(canReplaceTariffs
+                ? 'Tout reprendre'
+                : 'Lieu, titre et description'),
+          ),
+        ],
+      ),
+    );
+    if (choice == null || !mounted) return;
+
+    setState(() {
+      _lieuName = location.name;
+      _lieuId = location.id;
+      _lieuChanged = true;
+      _hasChanges = true;
+      if (choice == 'tout') {
+        _titreController.text = location.name;
+        _descriptionController.text = location.description ?? '';
+        if (canReplaceTariffs) {
+          _tariffs = location.tariffs
+              .map((t) => EditableEventTariff.fromTariff(t))
+              .toList();
+        }
+      }
+    });
+  }
+
+  Widget _buildLocationSection() {
+    final name = _lieuName?.trim() ?? '';
+    return _buildSectionCard(children: [
+      _buildLabel('Lieu', icon: Icons.location_on),
+      const SizedBox(height: 8),
+      Row(
+        children: [
+          Expanded(
+            child: Text(
+              name.isNotEmpty ? name : 'Aucun lieu choisi',
+              style: TextStyle(
+                fontSize: 15,
+                color:
+                    name.isNotEmpty ? AppColors.donkerblauw : Colors.grey[500],
+              ),
+            ),
+          ),
+          TextButton.icon(
+            onPressed: _changingLocation ? null : _changeLocation,
+            icon: const Icon(Icons.swap_horiz, size: 18),
+            label:
+                Text(name.isNotEmpty ? 'Changer de lieu' : 'Choisir un lieu'),
+          ),
+        ],
+      ),
+    ]);
+  }
+
+  // ============================================================
   // TARIFF MANAGEMENT
   // ============================================================
 
@@ -458,6 +581,12 @@ class _EditEventScreenState extends State<EditEventScreen> {
         data['organisateur_nom'] = _organisateurNom ?? '';
       }
 
+      // Lieu — écrit uniquement s'il a été changé dans cet écran.
+      if (_lieuChanged) {
+        data['lieu'] = _lieuName ?? '';
+        data['lieu_id'] = _lieuId;
+      }
+
       // Date fin optionnelle
       if (_dateFin != null) {
         data['date_fin'] = Timestamp.fromDate(_dateFin!);
@@ -573,6 +702,13 @@ class _EditEventScreenState extends State<EditEventScreen> {
             child: ListView(
               padding: const EdgeInsets.fromLTRB(24, 8, 24, 100),
               children: [
+                // Lieu (plongées, ou sortie déjà liée à un lieu)
+                if (widget.operation.categorie == 'plongee' ||
+                    (_lieuId ?? '').isNotEmpty) ...[
+                  _buildLocationSection(),
+                  const SizedBox(height: 16),
+                ],
+
                 // Titre
                 _buildSectionCard(children: [
                   _buildLabel('Titre', required: true, icon: Icons.edit_note),
