@@ -16,12 +16,17 @@ class OceanBackground extends StatefulWidget {
   final double? fixedHour; // null = use device time
   final bool showLogo; // whether to show logo as sun/moon (default: true)
 
+  /// Optional: receives the ocean's animation time (seconds) on every tick,
+  /// so overlays can follow the exact same wave as the shader.
+  final ValueNotifier<double>? clock;
+
   const OceanBackground({
     Key? key,
     required this.child,
     this.params,
     this.fixedHour,
     this.showLogo = true,
+    this.clock,
   }) : super(key: key);
 
   @override
@@ -119,6 +124,7 @@ class _OceanBackgroundState extends State<OceanBackground>
       setState(() {
         _time = elapsed.inMilliseconds / 1000.0;
       });
+      widget.clock?.value = _time;
     }
   }
 
