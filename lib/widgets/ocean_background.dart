@@ -16,12 +16,17 @@ class OceanBackground extends StatefulWidget {
   final double? fixedHour; // null = use device time
   final bool showLogo; // whether to show logo as sun/moon (default: true)
 
+  /// Optional: receives the ocean's animation time (seconds) on every tick,
+  /// so overlays can follow the exact same wave as the shader.
+  final ValueNotifier<double>? clock;
+
   const OceanBackground({
     Key? key,
     required this.child,
     this.params,
     this.fixedHour,
     this.showLogo = true,
+    this.clock,
   }) : super(key: key);
 
   @override
@@ -48,6 +53,7 @@ class _OceanBackgroundState extends State<OceanBackground>
   List<OceanBubble> _bubbles = [];
   OceanCoralReef? _coral;
   bool _creaturesInit = false;
+  double? _creaturesWidth;
   OceanParams _params = OceanParams();
 
   @override
@@ -119,12 +125,17 @@ class _OceanBackgroundState extends State<OceanBackground>
       setState(() {
         _time = elapsed.inMilliseconds / 1000.0;
       });
+      widget.clock?.value = _time;
     }
   }
 
   void _initCreatures(Size size) {
-    if (_creaturesInit) return;
+    // Re-create when the settings changed (see didUpdateWidget) or when the
+    // width changed (rotation, split screen, first zero-size frame). Height
+    // alone is ignored so an opening keyboard does not reshuffle the fish.
+    if (_creaturesInit && _creaturesWidth == size.width) return;
     _creaturesInit = true;
+    _creaturesWidth = size.width;
     final w = size.width;
     final h = size.height;
 
@@ -141,7 +152,9 @@ class _OceanBackgroundState extends State<OceanBackground>
   @override
   void didUpdateWidget(OceanBackground old) {
     super.didUpdateWidget(old);
-    if (widget.params != null) {
+    // Only rebuild the creatures when the settings object really changed —
+    // not on every parent rebuild, which made fish and reef jump.
+    if (widget.params != null && !identical(widget.params, old.params)) {
       _params = widget.params!;
       _creaturesInit = false;
     }

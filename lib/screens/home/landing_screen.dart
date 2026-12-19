@@ -1,3 +1,5 @@
+import 'dart:async';
+
 import 'package:flutter/material.dart';
 import 'package:provider/provider.dart';
 import 'package:package_info_plus/package_info_plus.dart';
@@ -8,7 +10,10 @@ import '../../providers/unread_count_provider.dart';
 import '../../services/app_update_service.dart';
 import '../../services/avatar_nudge_service.dart';
 import '../../services/sensitive_info_service.dart';
+import '../../seasonal/seasonal_overlay.dart';
+import '../../seasonal/seasonal_schedule.dart';
 import '../../utils/club_role_utils.dart';
+import '../../utils/solar_time.dart';
 import '../../widgets/ocean_background.dart';
 import '../../widgets/ocean/ocean_config.dart';
 import '../../widgets/profile_tile.dart';
@@ -50,10 +55,18 @@ class _LandingScreenState extends State<LandingScreen>
   OceanParams? _oceanParams;
   bool _avatarNudgeChecked = false;
 
+  // Fêtes de fin d'année : l'état ne dépend que de la date. Il est relu chaque
+  // minute pour que l'écran change tout seul à minuit ou en soirée.
+  SeasonalState _season = SeasonalSchedule.at(DateTime.now());
+  Timer? _seasonTimer;
+  final ValueNotifier<double> _oceanClock = ValueNotifier(0);
+
   @override
   void initState() {
     super.initState();
     WidgetsBinding.instance.addObserver(this);
+    _seasonTimer =
+        Timer.periodic(const Duration(minutes: 1), (_) => _refreshSeason());
     _loadVersionInfo();
     _loadOceanParams();
     WidgetsBinding.instance.addPostFrameCallback((_) {
@@ -68,9 +81,21 @@ class _LandingScreenState extends State<LandingScreen>
     await _checkAvatarNudge();
   }
 
+  /// Relit le calendrier des fêtes ; ne reconstruit l'écran que si l'état a
+  /// réellement changé (jamais hors saison).
+  void _refreshSeason() {
+    final next = SeasonalSchedule.at(DateTime.now());
+    if (mounted && next != _season) setState(() => _season = next);
+  }
+
+  double _oceanHour() => (_oceanParams != null && !_oceanParams!.useRealTime)
+      ? _oceanParams!.fixedHour
+      : SolarTime.currentTableHour();
+
   @override
   void didChangeAppLifecycleState(AppLifecycleState state) {
     if (state == AppLifecycleState.resumed && mounted) {
+      _refreshSeason();
       // In cursor mode this is the canonical foreground badge refresh; it
       // updates AppBadgePlus even when the derived total is zero.
       context.read<UnreadCountProvider>().refresh();
@@ -80,6 +105,8 @@ class _LandingScreenState extends State<LandingScreen>
   @override
   void dispose() {
     WidgetsBinding.instance.removeObserver(this);
+    _seasonTimer?.cancel();
+    _oceanClock.dispose();
     super.dispose();
   }
 
@@ -267,6 +294,13 @@ class _LandingScreenState extends State<LandingScreen>
     final unreadProvider = context.watch<UnreadCountProvider>();
     final userName = authProvider.displayName ?? 'Utilisateur';
 
+    // Même heure que le fond océan : position du logo et clarté du ciel.
+    final sky = OceanTimeColors.forHour(_oceanHour());
+    final brightSky = 0.2126 * sky.skyBotR +
+            0.7152 * sky.skyBotG +
+            0.0722 * sky.skyBotB >
+        0.30;
+
     if (authProvider.currentUser != null && memberProvider.isLoaded) {
       WidgetsBinding.instance.addPostFrameCallback((_) {
         if (mounted) _initFromMemberProvider();
@@ -280,7 +314,27 @@ class _LandingScreenState extends State<LandingScreen>
         fixedHour: (_oceanParams != null && !_oceanParams!.useRealTime)
             ? _oceanParams!.fixedHour
             : null,
-        child: SafeArea(
+        clock: _oceanClock,
+        child: Stack(children: [
+        Positioned.fill(
+          child: SeasonalOverlay(
+            state: _season,
+            clock: _oceanClock,
+            // Relu à chaque image : le bonnet suit le logo sans à-coups.
+            sky: () {
+              final now = OceanTimeColors.forHour(_oceanHour());
+              return (
+                center: Offset(now.sunX, 1 - now.sunY),
+                night: now.nightFactor,
+                intensity: now.sunIntensity,
+              );
+            },
+            topInset: MediaQuery.of(context).padding.top,
+            waveAmp: _oceanParams?.waveAmp ?? 0.045,
+            waveSpeed: _oceanParams?.waveSpeed ?? 0.7,
+          ),
+        ),
+        SafeArea(
           child: Column(
             children: [
               // Top bar met logout
@@ -303,10 +357,29 @@ class _LandingScreenState extends State<LandingScreen>
 
               // Welcome text
               Text(
-                'Bienvenue',
-                style: Theme.of(context).textTheme.bodyLarge?.copyWith(
-                      color: Colors.white70,
-                    ),
+                _season.greeting ?? 'Bienvenue',
+                style: _season.greeting == null
+                    ? Theme.of(context).textTheme.bodyLarge?.copyWith(
+                          color: Colors.white70,
+                        )
+                    // Message de fête : bleu nuit sur ciel clair, blanc chaud
+                    // sur ciel sombre, pour rester lisible à toute heure.
+                    : Theme.of(context).textTheme.titleMedium?.copyWith(
+                          color: brightSky
+                              ? const Color(0xFF17345E)
+                              : const Color(0xFFFFF1C9),
+                          letterSpacing: 0.4,
+                          fontWeight: FontWeight.w500,
+                          shadows: brightSky
+                              ? const [
+                                  Shadow(blurRadius: 6, color: Colors.white),
+                                  Shadow(blurRadius: 14, color: Colors.white70),
+                                ]
+                              : const [
+                                  Shadow(blurRadius: 3, color: Colors.black54),
+                                  Shadow(blurRadius: 12, color: Colors.black38),
+                                ],
+                        ),
                 textAlign: TextAlign.center,
               ),
               const SizedBox(height: 4),
@@ -338,7 +411,7 @@ class _LandingScreenState extends State<LandingScreen>
                     Row(
                       mainAxisAlignment: MainAxisAlignment.spaceEvenly,
                       children: [
-                        ProfileTile.large(
+                        SnowTopped(amount: _season.settled, child: ProfileTile.large(
                           title: 'Événements',
                           icon: Icons.event,
                           badgeCount: unreadProvider.eventMessages,
@@ -351,8 +424,8 @@ class _LandingScreenState extends State<LandingScreen>
                             MaterialPageRoute(
                                 builder: (_) => const OperationsListScreen()),
                           ),
-                        ),
-                        ProfileTile.large(
+                        )),
+                        SnowTopped(amount: _season.settled, child: ProfileTile.large(
                           title: 'Communication',
                           icon: Icons.campaign,
                           // Cursor v1's Communication badge includes session
@@ -373,8 +446,8 @@ class _LandingScreenState extends State<LandingScreen>
                             MaterialPageRoute(
                                 builder: (_) => const CommunicationHubScreen()),
                           ),
-                        ),
-                        ProfileTile.large(
+                        )),
+                        SnowTopped(amount: _season.settled, child: ProfileTile.large(
                           title: 'Parcours',
                           icon: Icons.route_outlined,
                           onTap: () => Navigator.push(
@@ -382,7 +455,7 @@ class _LandingScreenState extends State<LandingScreen>
                             MaterialPageRoute(
                                 builder: (_) => const ParcoursHubScreen()),
                           ),
-                        ),
+                        )),
                       ],
                     ),
 
@@ -392,7 +465,7 @@ class _LandingScreenState extends State<LandingScreen>
                     Row(
                       mainAxisAlignment: MainAxisAlignment.spaceEvenly,
                       children: [
-                        ProfileTile.large(
+                        SnowTopped(amount: _season.settled, child: ProfileTile.large(
                           title: 'Who is Who',
                           icon: Icons.people,
                           onTap: () => Navigator.push(
@@ -400,12 +473,13 @@ class _LandingScreenState extends State<LandingScreen>
                             MaterialPageRoute(
                                 builder: (_) => const WhoIsWhoScreen()),
                           ),
-                        ),
+                        )),
                         _BoutiqueLandingTile(
                           userId: authProvider.currentUser?.uid,
+                          snow: _season.settled,
                           onTap: _openBoutique,
                         ),
-                        ProfileTile.large(
+                        SnowTopped(amount: _season.settled, child: ProfileTile.large(
                           title: 'Mon Profil',
                           icon: Icons.person,
                           onTap: () => Navigator.push(
@@ -413,7 +487,7 @@ class _LandingScreenState extends State<LandingScreen>
                             MaterialPageRoute(
                                 builder: (_) => const ProfileScreen()),
                           ),
-                        ),
+                        )),
                       ],
                     ),
                   ],
@@ -435,6 +509,7 @@ class _LandingScreenState extends State<LandingScreen>
             ],
           ),
         ),
+        ]),
       ),
     );
   }
@@ -442,10 +517,12 @@ class _LandingScreenState extends State<LandingScreen>
 
 class _BoutiqueLandingTile extends StatelessWidget {
   final String? userId;
+  final double snow;
   final VoidCallback onTap;
 
   const _BoutiqueLandingTile({
     required this.userId,
+    required this.snow,
     required this.onTap,
   });
 
@@ -461,10 +538,13 @@ class _BoutiqueLandingTile extends StatelessWidget {
       builder: (context, snapshot) {
         if (snapshot.data != true) return const SizedBox.shrink();
 
-        return ProfileTile.large(
-          title: 'Boutique',
-          icon: Icons.shopping_bag_outlined,
-          onTap: onTap,
+        return SnowTopped(
+          amount: snow,
+          child: ProfileTile.large(
+            title: 'Boutique',
+            icon: Icons.shopping_bag_outlined,
+            onTap: onTap,
+          ),
         );
       },
     );
