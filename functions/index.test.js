@@ -6,6 +6,7 @@ const deployedFunctions = [
   'addGuestToEvent',
   'analyzeLogbookDictation',
   'analyzeLogbookPage',
+  'appUpdateNudge',
   'assignDiveNumber',
   'autoClosePoolSessions',
   'backfillMyDiveNumbers',
