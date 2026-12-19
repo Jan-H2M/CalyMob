@@ -168,6 +168,7 @@ exportFunctions(() => require('./src/notifications/onNewTeamMessage'), 'onNewTea
 
 // Daily reminder for upcoming piscine sessions
 exportFunctions(() => require('./src/notifications/sessionReminder'), 'sessionReminder');
+exportFunctions(() => require('./src/notifications/appUpdateNudge'), 'appUpdateNudge');
 
 // Daily payment reminder draft for events 3 days away
 exportFunctions(() => require('./src/notifications/eventPaymentReminder'), 'eventPaymentReminder');
