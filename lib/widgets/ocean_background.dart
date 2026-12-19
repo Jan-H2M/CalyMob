@@ -53,6 +53,7 @@ class _OceanBackgroundState extends State<OceanBackground>
   List<OceanBubble> _bubbles = [];
   OceanCoralReef? _coral;
   bool _creaturesInit = false;
+  double? _creaturesWidth;
   OceanParams _params = OceanParams();
 
   @override
@@ -129,8 +130,12 @@ class _OceanBackgroundState extends State<OceanBackground>
   }
 
   void _initCreatures(Size size) {
-    if (_creaturesInit) return;
+    // Re-create when the settings changed (see didUpdateWidget) or when the
+    // width changed (rotation, split screen, first zero-size frame). Height
+    // alone is ignored so an opening keyboard does not reshuffle the fish.
+    if (_creaturesInit && _creaturesWidth == size.width) return;
     _creaturesInit = true;
+    _creaturesWidth = size.width;
     final w = size.width;
     final h = size.height;
 

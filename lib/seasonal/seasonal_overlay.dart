@@ -302,22 +302,26 @@ class _SeasonalPainter extends CustomPainter {
       // nuit il s'assombrit et bleuit comme la lune.
       final tint = (0.44 * _night).clamp(0.0, 1.0);
       final alpha = (0.45 + 0.55 * intensity).clamp(0.45, 1.0);
-      canvas.saveLayer(
-        Rect.fromCircle(center: logo, radius: logoSize * 1.3),
-        Paint()
-          ..color = Colors.white.withValues(alpha: alpha)
-          ..colorFilter = ColorFilter.mode(
-            const Color(0xFF0B1A38).withValues(alpha: tint),
-            BlendMode.srcATop,
-          ),
-      );
+      // En plein jour il n'y a rien à atténuer : pas de calque.
+      final layered = alpha < 0.99 || tint > 0.01;
+      if (layered) {
+        canvas.saveLayer(
+          Rect.fromCircle(center: logo, radius: logoSize * 1.3),
+          Paint()
+            ..color = Colors.white.withValues(alpha: alpha)
+            ..colorFilter = ColorFilter.mode(
+              const Color(0xFF0B1A38).withValues(alpha: tint),
+              BlendMode.srcATop,
+            ),
+        );
+      }
       if (state.saintNicolas) {
         _paintMitre(canvas, logo, mirror);
       } else if (state.hat) {
         _paintHat(canvas, logo, mirror);
       }
       if (state.crown) _paintCrown(canvas, logo, t);
-      canvas.restore();
+      if (layered) canvas.restore();
     }
   }
 
