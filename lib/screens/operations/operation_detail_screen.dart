@@ -733,7 +733,20 @@ class _OperationDetailScreenState extends State<OperationDetailScreen>
     }
   }
 
+  bool _deleteInProgress = false;
+
+  /// Un seul parcours de suppression à la fois (double appui sur la corbeille).
   Future<void> _handleDeleteEvent(Operation operation) async {
+    if (_deleteInProgress) return;
+    _deleteInProgress = true;
+    try {
+      await _runDeleteEvent(operation);
+    } finally {
+      _deleteInProgress = false;
+    }
+  }
+
+  Future<void> _runDeleteEvent(Operation operation) async {
     final authProvider = context.read<AuthProvider>();
     final actorId = authProvider.currentUser?.uid ?? '';
     final actorName = _userProfile?.fullName.isNotEmpty == true
@@ -772,7 +785,7 @@ class _OperationDetailScreenState extends State<OperationDetailScreen>
       builder: (dialogContext) => AlertDialog(
         title: const Text('Supprimer cet événement ?'),
         content: Text(
-          'L\'événement "${operation.titre}" n\'a aucune inscription. Il disparaîtra de CalyMob et de CalyCompta pour tout le monde. Cette action ne peut pas être annulée depuis l\'application.',
+          'L\'événement "${operation.titre}" n\'a aucune inscription. Il disparaîtra des listes de CalyMob et de CalyCompta pour tout le monde. Cette action ne peut pas être annulée depuis l\'application.',
         ),
         actions: [
           TextButton(

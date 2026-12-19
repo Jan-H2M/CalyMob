@@ -1698,13 +1698,15 @@ class OperationService {
   ///
   /// Contrairement à [countParticipants], une erreur de lecture est propagée :
   /// l'appelant ne doit jamais conclure « aucune inscription » sur un échec.
+  /// La lecture est forcée sur le serveur : hors connexion, le cache local
+  /// peut être vide ou périmé et ferait croire à tort qu'il n'y a personne.
   Future<int> countActiveInscriptions(
     String clubId,
     String operationId,
   ) async {
     final snapshot = await _firestore
         .collection('clubs/$clubId/operations/$operationId/inscriptions')
-        .get();
+        .get(const GetOptions(source: Source.server));
     return snapshot.docs
         .where((doc) => doc.data()['registration_status'] != 'canceled')
         .length;

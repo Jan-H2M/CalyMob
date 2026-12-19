@@ -143,6 +143,10 @@ class _EventLocationPickerScreenState extends State<EventLocationPickerScreen> {
     );
   }
 
+  static String _formatPrice(double price) => price == price.roundToDouble()
+      ? price.toStringAsFixed(0)
+      : price.toStringAsFixed(2).replaceAll('.', ',');
+
   Widget _buildCard(DiveLocation location) {
     final isCurrent = location.id == widget.currentLocationId;
     final description = location.description?.trim() ?? '';
@@ -206,7 +210,7 @@ class _EventLocationPickerScreenState extends State<EventLocationPickerScreen> {
                       ),
                       child: Text(
                         tariff.hasNumericPrice
-                            ? '${tariff.label} ${tariff.price.toStringAsFixed(0)}€'
+                            ? '${tariff.label} ${_formatPrice(tariff.price)}€'
                             : tariff.label,
                         style: TextStyle(
                           fontSize: 12,
