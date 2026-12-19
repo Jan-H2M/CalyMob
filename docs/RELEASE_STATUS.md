@@ -1,6 +1,6 @@
 # CalyMob — current release status (source of truth)
 
-_Last updated: 2026-12-17. Live store queries always take precedence over this dated document._
+_Last updated: 2026-12-19. Live store queries always take precedence over this dated document._
 
 ## How `settings/app_version` is published (updated 2026-12-01)
 
@@ -34,6 +34,20 @@ to production project `calycompta` on 2026-12-01 at 07:15:11 Europe/Brussels
 `6af55368-0344-48a9-a276-c921808b4511`). The read rule is unchanged: all
 signed-in users can still read `settings/app_version`. This app release does
 not redeploy Firestore rules and does not write `settings/app_version`.
+
+## Release candidate — 1.31.3 (562)
+
+Source: `main` at 1.31.2 (561, live on both stores since 2026-12-17) plus
+PR #298: event owners can change the dive location of an existing event and
+remove an event that has no active registration. Xcode Cloud's latest run was
+561; this candidate reserves build 562. No Cloud Functions change. Jan approved
+on 2026-12-19 10:19 Europe/Brussels ("ja") merging PR #298 and submitting
+1.31.3 to both stores with the French notes « Modifier le lieu d'un événement
+existant. Supprimer un événement sans inscriptions. ». Separately approved in
+the same message, not part of the app release: porting the Jan-only
+`settings/app_version` write rule to CalyCompta `main` (commit `e6fabdd`); it
+had been deployed from `dev` on 2026-12-01 and was overwritten by the
+2026-12-15 rules deploy from `main`.
 
 ## Release candidate — 1.31.2 slim (561)
 
