@@ -215,7 +215,7 @@ class _PhoneScreen extends StatelessWidget {
     final skyLuminance = 0.2126 * colors.skyBotR +
         0.7152 * colors.skyBotG +
         0.0722 * colors.skyBotB;
-    final brightSky = skyLuminance > 0.60;
+    final brightSky = skyLuminance > 0.30;
     return ColoredBox(
       color: Colors.black,
       child: OceanBackground(

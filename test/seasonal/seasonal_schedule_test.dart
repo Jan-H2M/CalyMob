@@ -75,6 +75,58 @@ void main() {
     expect(on(2027, 1, 6).star, 1);
   });
 
+  test('states compare by value, so an unchanged minute rebuilds nothing', () {
+    expect(on(2026, 7, 14, 9), on(2026, 7, 14, 10));
+    expect(on(2026, 12, 20, 9), on(2026, 12, 20, 15));
+    expect(on(2026, 12, 20), isNot(on(2026, 12, 21)));
+    expect(on(2026, 12, 31, 19), isNot(on(2026, 12, 31, 20)));
+  });
+
+  test('hour boundaries', () {
+    SeasonalState at(int m, int d, int h, int min) =>
+        SeasonalSchedule.at(DateTime(m == 1 ? 2027 : 2026, m, d, h, min));
+    expect(at(12, 5, 16, 59).saintNicolas, isFalse);
+    expect(at(12, 5, 17, 0).saintNicolas, isTrue);
+    expect(at(12, 24, 16, 59).sleigh, isFalse);
+    expect(at(12, 24, 17, 0).sleigh, isTrue);
+    expect(at(12, 25, 5, 59).sleigh, isTrue);
+    expect(at(12, 25, 6, 0).sleigh, isFalse);
+    expect(at(12, 31, 18, 0).fireworks, 0.25);
+    expect(at(12, 31, 23, 0).fireworks, 1);
+  });
+
+  test('countdown wording and accessories', () {
+    expect(on(2026, 12, 14).greeting, isNull);
+    expect(on(2026, 12, 15).greeting, 'Noël dans 10 jours');
+    expect(on(2026, 12, 23).greeting, 'Noël dans 2 jours');
+    expect(on(2026, 12, 14).hat, isFalse);
+    expect(on(2026, 12, 15).hat, isTrue);
+    expect(on(2026, 12, 31).goldLights, isTrue);
+    expect(on(2026, 12, 25).ice, 1);
+    expect(on(2026, 12, 10).ice, 0);
+  });
+
+  test('every value stays in range on every day of the window', () {
+    for (var i = 0; i < 37; i++) {
+      final day = DateTime(2026, 12, 1).add(Duration(days: i));
+      for (final hour in [0, 9, 17, 23]) {
+        final s =
+            SeasonalSchedule.at(DateTime(day.year, day.month, day.day, hour));
+        for (final v in [
+          s.snow,
+          s.tree,
+          s.star,
+          s.settled,
+          s.fireworks,
+          s.ice
+        ]) {
+          expect(v, inInclusiveRange(0, 1), reason: '$day $hour h');
+        }
+        expect(s.litBulbs, inInclusiveRange(0, SeasonalSchedule.bulbCount));
+      }
+    }
+  });
+
   test('everything fades out in early January', () {
     var previous = on(2027, 1, 1).snow;
     for (var day = 2; day <= 6; day++) {

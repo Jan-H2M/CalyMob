@@ -7,6 +7,10 @@ import 'package:flutter/scheduler.dart';
 
 import 'seasonal_schedule.dart';
 
+/// Ce que l'océan affiche à cet instant : centre du logo (fractions de
+/// l'écran), facteur nuit et intensité du logo.
+typedef SeasonalSky = ({Offset center, double night, double intensity});
+
 /// Couche de fêtes dessinée par-dessus l'océan : neige, guirlande, étoile,
 /// traîneau, glace, sapin d'algues, boules, feu d'artifice, Saint-Nicolas,
 /// bonnet / mitre / couronne sur le logo. Tout est tracé par calcul (aucune
@@ -23,6 +27,11 @@ class SeasonalOverlay extends StatefulWidget {
 
   /// 0 = plein jour, 1 = nuit. L'étoile brille surtout la nuit.
   final double night;
+
+  /// Ciel en direct : relu à chaque image, pour que ce que porte le logo le
+  /// suive exactement (position, nuit, intensité). Prioritaire sur
+  /// [logoCenter] et [night].
+  final SeasonalSky Function()? sky;
 
   /// Mêmes valeurs que le shader de l'océan, pour suivre la vague.
   final double waveAmp;
@@ -45,6 +54,7 @@ class SeasonalOverlay extends StatefulWidget {
     this.logoCenter,
     this.logoSize = 120,
     this.night = 0,
+    this.sky,
     this.waveAmp = 0.045,
     this.waveSpeed = 0.7,
     this.topInset = 0,
@@ -102,6 +112,7 @@ class _SeasonalOverlayState extends State<SeasonalOverlay>
             logoCenter: widget.logoCenter,
             logoSize: widget.logoSize,
             night: widget.night,
+            sky: widget.sky,
             waveAmp: widget.waveAmp,
             waveSpeed: widget.waveSpeed,
           ),
@@ -189,9 +200,7 @@ class _SnowCapPainter extends CustomPainter {
     // Ombre portée très légère sur le bouton.
     canvas.drawPath(
       path.shift(const Offset(0, 1.5)),
-      Paint()
-        ..color = const Color(0xFF0A2A4A).withValues(alpha: 0.22)
-        ..maskFilter = const MaskFilter.blur(BlurStyle.normal, 2.5),
+      Paint()..color = const Color(0xFF0A2A4A).withValues(alpha: 0.14),
     );
     canvas.drawPath(
       path,
@@ -227,6 +236,7 @@ class _SeasonalPainter extends CustomPainter {
   final Offset? logoCenter;
   final double logoSize;
   final double night;
+  final SeasonalSky Function()? sky;
   final double waveAmp;
   final double waveSpeed;
 
@@ -238,6 +248,7 @@ class _SeasonalPainter extends CustomPainter {
     required this.logoCenter,
     required this.logoSize,
     required this.night,
+    required this.sky,
     required this.waveAmp,
     required this.waveSpeed,
   }) : super(repaint: time);
@@ -262,10 +273,15 @@ class _SeasonalPainter extends CustomPainter {
 
   @override
   void paint(Canvas canvas, Size size) {
+    if (size.isEmpty) return;
     final t = time.value + offset;
-    final logo = logoCenter == null
+    final live = sky?.call();
+    final center = live?.center ?? logoCenter;
+    _night = live?.night ?? night;
+    final intensity = live?.intensity ?? 1.0;
+    final logo = center == null
         ? null
-        : Offset(logoCenter!.dx * size.width, logoCenter!.dy * size.height);
+        : Offset(center.dx * size.width, center.dy * size.height);
 
     if (state.star > 0) _paintStar(canvas, size, t, logo);
     if (state.fireworks > 0) _paintFireworks(canvas, size, t);
@@ -278,36 +294,39 @@ class _SeasonalPainter extends CustomPainter {
     if (state.litBulbs > 0 || state.phase == SeasonalPhase.advent) {
       _paintGarland(canvas, size, t);
     }
-    if (logo != null) {
+    if (logo != null && (state.hat || state.crown || state.saintNicolas)) {
       // Près du bord droit, l'accessoire penche vers la gauche pour rester
       // dans l'écran.
-      final mirror = logoCenter!.dx > 0.62;
-      // La nuit, le logo devient une lune pâle : ce qu'il porte s'assombrit
-      // et bleuit avec lui, au lieu de rester en plein jour.
-      final tint = (0.44 * night).clamp(0.0, 1.0);
-      if (tint > 0.01) {
-        canvas.saveLayer(
-          Rect.fromCircle(center: logo, radius: logoSize * 1.3),
-          Paint()
-            ..colorFilter = ColorFilter.mode(
-              const Color(0xFF0B1A38).withValues(alpha: tint),
-              BlendMode.srcATop,
-            ),
-        );
-      }
+      final mirror = center!.dx > 0.62;
+      // Ce que porte le logo le suit : il pâlit avec lui au crépuscule, et la
+      // nuit il s'assombrit et bleuit comme la lune.
+      final tint = (0.44 * _night).clamp(0.0, 1.0);
+      final alpha = (0.45 + 0.55 * intensity).clamp(0.45, 1.0);
+      canvas.saveLayer(
+        Rect.fromCircle(center: logo, radius: logoSize * 1.3),
+        Paint()
+          ..color = Colors.white.withValues(alpha: alpha)
+          ..colorFilter = ColorFilter.mode(
+            const Color(0xFF0B1A38).withValues(alpha: tint),
+            BlendMode.srcATop,
+          ),
+      );
       if (state.saintNicolas) {
         _paintMitre(canvas, logo, mirror);
       } else if (state.hat) {
         _paintHat(canvas, logo, mirror);
       }
       if (state.crown) _paintCrown(canvas, logo, t);
-      if (tint > 0.01) canvas.restore();
+      canvas.restore();
     }
   }
 
+  /// Facteur nuit de l'image en cours (voir [paint]).
+  double _night = 0;
+
   // --------------------------------------------------------------- étoile
   void _paintStar(Canvas canvas, Size size, double t, Offset? logo) {
-    final visible = state.star * (0.22 + 0.78 * night);
+    final visible = state.star * (0.22 + 0.78 * _night);
     // Du côté opposé au logo, pour ne pas le recouvrir.
     final left = logo == null || logo.dx > size.width * 0.5;
     final c = Offset(size.width * (left ? 0.20 : 0.80), size.height * 0.19);
@@ -621,8 +640,7 @@ class _SeasonalPainter extends CustomPainter {
       Paint()
         ..style = PaintingStyle.stroke
         ..strokeWidth = 5 + 5 * ice
-        ..color = Colors.white.withValues(alpha: 0.07 + 0.08 * ice)
-        ..maskFilter = const MaskFilter.blur(BlurStyle.normal, 3),
+        ..color = Colors.white.withValues(alpha: 0.06 + 0.07 * ice),
     );
     canvas.drawPath(
       rim,
@@ -694,14 +712,20 @@ class _SeasonalPainter extends CustomPainter {
           baseY - height * k,
         );
     // Lueur d'ensemble, pour détacher le sapin du fond sans le durcir.
+    final glow = Rect.fromCenter(
+      center: Offset(cx, baseY - height * 0.45),
+      width: maxHalf * 2.6,
+      height: height * 1.15,
+    );
     canvas.drawOval(
-      Rect.fromCenter(
-          center: Offset(cx, baseY - height * 0.45),
-          width: maxHalf * 2.2,
-          height: height * 1.05),
+      glow,
       Paint()
-        ..color = const Color(0xFF7CE0B0).withValues(alpha: 0.07)
-        ..maskFilter = const MaskFilter.blur(BlurStyle.normal, 26),
+        ..shader = RadialGradient(
+          colors: [
+            const Color(0xFF7CE0B0).withValues(alpha: 0.10),
+            const Color(0xFF7CE0B0).withValues(alpha: 0),
+          ],
+        ).createShader(glow),
     );
     final stalk = Path()..moveTo(cx, baseY);
     for (var i = 1; i <= 28; i++) {
@@ -1015,7 +1039,9 @@ class _SeasonalPainter extends CustomPainter {
     const n = SeasonalSchedule.bulbCount;
     const spans = 3;
     // Assez haut pour passer au-dessus du logo, même à midi.
-    final top = max(30.0, topInset + 8);
+    final top = max(28.0, topInset + 2);
+    // Les ampoules s'arrêtent avant l'icône de déconnexion (en haut à droite).
+    final usable = (size.width - 60) / size.width;
     const sag = 17.0;
     final wire = Path();
     for (var i = 0; i <= 150; i++) {
@@ -1045,7 +1071,8 @@ class _SeasonalPainter extends CustomPainter {
         ..color = const Color(0xFF123524).withValues(alpha: 0.80),
     );
     for (var i = 0; i < n; i++) {
-      final anchor = _garlandPoint((i + 0.5) / n, size.width, top, sag, spans);
+      final anchor =
+          _garlandPoint((i + 0.5) / n * usable, size.width, top, sag, spans);
       // Chaque ampoule pend, à peine inclinée, et se balance un rien.
       final tilt = sin(t * 0.8 + i * 0.9) * 0.10 + (_hash(i, 9) - 0.5) * 0.25;
       final lit = i < state.litBulbs;
@@ -1350,7 +1377,10 @@ class _SeasonalPainter extends CustomPainter {
   void _paintFireworks(Canvas canvas, Size size, double t) {
     final surface = size.height * 0.42;
     const period = 4.2;
-    final bursts = (2 + 4 * state.fireworks).round();
+    // Un feu d'artifice ne se voit que sur un ciel sombre : rien en plein jour.
+    final strength = state.fireworks * ((_night - 0.25) / 0.45).clamp(0.0, 1.0);
+    if (strength < 0.05) return;
+    final bursts = (2 + 4 * strength).round();
     const palette = [
       Color(0xFFFFD98A),
       Color(0xFFFF9FBF),
@@ -1412,9 +1442,9 @@ class _SeasonalPainter extends CustomPainter {
         final a = r * 2 * pi / count + _hash(seed, 15) * 0.8;
         final v = reach * (0.72 + 0.28 * _hash(seed + r * 7, 16));
         // Chaque étincelle laisse une traîne de points qui rapetissent.
-        const trail = 11;
+        const trail = 8;
         for (var j = 0; j < trail; j++) {
-          final kk = k - j * (willow ? 0.017 : 0.012);
+          final kk = k - j * (willow ? 0.022 : 0.016);
           if (kk <= 0) break;
           final out = 1 - pow(1 - kk, 3).toDouble();
           final p = c +
@@ -1430,7 +1460,7 @@ class _SeasonalPainter extends CustomPainter {
                   ? Color.lerp(Colors.white, color, (k * 1.6).clamp(0.0, 1.0))!
                   : color)
               .withValues(alpha: (alpha * 0.95).clamp(0.0, 1.0));
-          canvas.drawCircle(p, j == 0 ? 1.15 : 0.95 - j * 0.06, dot);
+          canvas.drawCircle(p, j == 0 ? 1.15 : 0.95 - j * 0.085, dot);
         }
       }
     }
@@ -1442,5 +1472,9 @@ class _SeasonalPainter extends CustomPainter {
       old.logoCenter != logoCenter ||
       old.logoSize != logoSize ||
       old.night != night ||
+      old.sky != sky ||
+      old.offset != offset ||
+      old.waveAmp != waveAmp ||
+      old.waveSpeed != waveSpeed ||
       old.topInset != topInset;
 }

@@ -65,9 +65,8 @@ class _LandingScreenState extends State<LandingScreen>
   void initState() {
     super.initState();
     WidgetsBinding.instance.addObserver(this);
-    _seasonTimer = Timer.periodic(const Duration(minutes: 1), (_) {
-      if (mounted) setState(() => _season = SeasonalSchedule.at(DateTime.now()));
-    });
+    _seasonTimer =
+        Timer.periodic(const Duration(minutes: 1), (_) => _refreshSeason());
     _loadVersionInfo();
     _loadOceanParams();
     WidgetsBinding.instance.addPostFrameCallback((_) {
@@ -82,9 +81,21 @@ class _LandingScreenState extends State<LandingScreen>
     await _checkAvatarNudge();
   }
 
+  /// Relit le calendrier des fêtes ; ne reconstruit l'écran que si l'état a
+  /// réellement changé (jamais hors saison).
+  void _refreshSeason() {
+    final next = SeasonalSchedule.at(DateTime.now());
+    if (mounted && next != _season) setState(() => _season = next);
+  }
+
+  double _oceanHour() => (_oceanParams != null && !_oceanParams!.useRealTime)
+      ? _oceanParams!.fixedHour
+      : SolarTime.currentTableHour();
+
   @override
   void didChangeAppLifecycleState(AppLifecycleState state) {
     if (state == AppLifecycleState.resumed && mounted) {
+      _refreshSeason();
       // In cursor mode this is the canonical foreground badge refresh; it
       // updates AppBadgePlus even when the derived total is zero.
       context.read<UnreadCountProvider>().refresh();
@@ -284,14 +295,11 @@ class _LandingScreenState extends State<LandingScreen>
     final userName = authProvider.displayName ?? 'Utilisateur';
 
     // Même heure que le fond océan : position du logo et clarté du ciel.
-    final oceanHour = (_oceanParams != null && !_oceanParams!.useRealTime)
-        ? _oceanParams!.fixedHour
-        : SolarTime.currentTableHour();
-    final sky = OceanTimeColors.forHour(oceanHour);
+    final sky = OceanTimeColors.forHour(_oceanHour());
     final brightSky = 0.2126 * sky.skyBotR +
             0.7152 * sky.skyBotG +
             0.0722 * sky.skyBotB >
-        0.60;
+        0.30;
 
     if (authProvider.currentUser != null && memberProvider.isLoaded) {
       WidgetsBinding.instance.addPostFrameCallback((_) {
@@ -312,8 +320,15 @@ class _LandingScreenState extends State<LandingScreen>
           child: SeasonalOverlay(
             state: _season,
             clock: _oceanClock,
-            logoCenter: Offset(sky.sunX, 1 - sky.sunY),
-            night: sky.nightFactor,
+            // Relu à chaque image : le bonnet suit le logo sans à-coups.
+            sky: () {
+              final now = OceanTimeColors.forHour(_oceanHour());
+              return (
+                center: Offset(now.sunX, 1 - now.sunY),
+                night: now.nightFactor,
+                intensity: now.sunIntensity,
+              );
+            },
             topInset: MediaQuery.of(context).padding.top,
             waveAmp: _oceanParams?.waveAmp ?? 0.045,
             waveSpeed: _oceanParams?.waveSpeed ?? 0.7,

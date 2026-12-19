@@ -85,6 +85,39 @@ class SeasonalState {
 
   bool get active => phase != SeasonalPhase.off;
 
+  // Égalité par valeur : l'écran d'accueil ne se reconstruit que lorsque
+  // l'état change réellement.
+  List<Object?> get _values => [
+        phase,
+        snow,
+        litBulbs,
+        goldLights,
+        hat,
+        crown,
+        fireworks,
+        tree,
+        baubles,
+        star,
+        sleigh,
+        settled,
+        saintNicolas,
+        greeting,
+      ];
+
+  @override
+  bool operator ==(Object other) {
+    if (identical(this, other)) return true;
+    if (other is! SeasonalState) return false;
+    final a = _values, b = other._values;
+    for (var i = 0; i < a.length; i++) {
+      if (a[i] != b[i]) return false;
+    }
+    return true;
+  }
+
+  @override
+  int get hashCode => Object.hashAll(_values);
+
   /// Glace sur la ligne d'eau : apparaît quand il neige beaucoup.
   double get ice => ((snow - 0.45) / 0.55).clamp(0.0, 1.0);
 }
@@ -205,7 +238,7 @@ class SeasonalSchedule {
           phase: SeasonalPhase.afterglow,
           snow: 0.28 - 0.18 * t,
           litBulbs:
-              (bulbCount * (1 - 0.25 * (d - 1))).round().clamp(0, bulbCount),
+              (bulbCount * (1 - 0.22 * (d - 1))).round().clamp(0, bulbCount),
           goldLights: true,
           tree: 0.8 - 0.2 * (d - 2),
           star: 0.3,

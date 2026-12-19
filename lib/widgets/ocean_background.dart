@@ -147,7 +147,9 @@ class _OceanBackgroundState extends State<OceanBackground>
   @override
   void didUpdateWidget(OceanBackground old) {
     super.didUpdateWidget(old);
-    if (widget.params != null) {
+    // Only rebuild the creatures when the settings object really changed —
+    // not on every parent rebuild, which made fish and reef jump.
+    if (widget.params != null && !identical(widget.params, old.params)) {
       _params = widget.params!;
       _creaturesInit = false;
     }
