@@ -14,7 +14,7 @@ const { onSchedule } = require('firebase-functions/v2/scheduler');
 const admin = require('firebase-admin');
 const { removeInvalidTokens } = require('../utils/badge-helper');
 
-const IOS_LOOKUP_URL = 'https://itunes.apple.com/lookup?id=6755293289&country=be';
+const IOS_LOOKUP_BASE = 'https://itunes.apple.com/lookup?id=6755293289&country=be';
 const PLAY_STORE_URL = 'https://play.google.com/store/apps/details?id=club.caly.calymob&hl=en';
 const STATE_DOC = 'settings/app_update_nudge';
 const WAIT_BEFORE_NUDGE_MS = 20 * 60 * 60 * 1000;
@@ -103,7 +103,10 @@ function buildMessage(version) {
 async function fetchStoreVersions(fetchImpl = fetch) {
   const versions = { ios: null, android: null };
   try {
-    const response = await fetchImpl(IOS_LOOKUP_URL, { signal: AbortSignal.timeout(10000) });
+    // Unieke query per aanvraag: Apple's CDN bewaart het antwoord per exacte URL.
+    const response = await fetchImpl(`${IOS_LOOKUP_BASE}&_=${Date.now()}`, {
+      signal: AbortSignal.timeout(10000),
+    });
     if (response.ok) versions.ios = parseAppStoreVersion(await response.json());
   } catch (error) {
     console.warn(`App Store lookup failed: ${error.message}`);
