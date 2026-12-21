@@ -1,5 +1,7 @@
 # CalyMob
 
+[Démarrer avec CalyCompta, CalyMob et votre assistant IA](https://github.com/Jan-H2M/CalyCompta/blob/main/ONBOARDING.md)
+
 Application mobile du Calypso Diving Club.
 
 ## Repertoire
