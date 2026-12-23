@@ -74,6 +74,27 @@ function buildFlatAllocations({ participantId, memberFirstName, memberLastName, 
   return allocations;
 }
 
+// Payment code: four consonants, so it never spells a word and never looks
+// like an event number. It sits directly behind the event number, inside the
+// +++ wrappers, so it survives banks that cut the communication at 30
+// characters ("+++OP-SAAAL-KQTM+++" is 19 characters).
+const PAYMENT_CODE_ALPHABET = 'BCDFGHJKLMNPQRSTVWXZ';
+const PAYMENT_CODE_LENGTH = 4;
+const PAYMENT_CODE_ATTEMPTS = 20;
+const VALID_EVENT_NUMBER = /^(?:[PS][A-Z]{4}|\d[A-Z0-9]{5})$/;
+
+function generatePaymentCode(randomInt = crypto.randomInt) {
+  let code = '';
+  for (let index = 0; index < PAYMENT_CODE_LENGTH; index += 1) {
+    code += PAYMENT_CODE_ALPHABET[randomInt(PAYMENT_CODE_ALPHABET.length)];
+  }
+  return code;
+}
+
+function paymentReferenceKey(eventNumber, paymentCode) {
+  return `OP-${eventNumber}-${paymentCode}`;
+}
+
 function allocationSignature(allocations) {
   return allocations
     .map((allocation) => `${allocation.inscription_id}:${allocation.amount_cents}`)
@@ -115,11 +136,33 @@ async function prepareEventPaymentIntent(db, data) {
   const ref = db.collection('clubs').doc(data.clubId).collection(COLLECTION).doc(intentId);
   const now = admin.firestore.FieldValue.serverTimestamp();
 
+  const intents = db.collection('clubs').doc(data.clubId).collection(COLLECTION);
+  const canIssueCode = VALID_EVENT_NUMBER.test(String(data.eventNumber || ''));
+  let paymentCode = null;
+  let communication = data.communication;
+
   await db.runTransaction(async (transaction) => {
     const existing = await transaction.get(ref);
     if (existing.exists && existing.get('status') === 'settled') {
       throw new Error(`Payment intent ${intentId} is already settled`);
     }
+    // The same card sent again keeps its code; a new card gets a code that no
+    // other payment request of this activity uses.
+    paymentCode = (existing.exists && existing.get('payment_code')) || null;
+    if (!paymentCode && canIssueCode) {
+      for (let attempt = 0; attempt < PAYMENT_CODE_ATTEMPTS && !paymentCode; attempt += 1) {
+        const candidate = generatePaymentCode(data.randomInt);
+        const taken = await transaction.get(intents
+          .where('operation_id', '==', data.operationId)
+          .where('payment_code', '==', candidate)
+          .limit(1));
+        if (taken.empty) paymentCode = candidate;
+      }
+      if (!paymentCode) throw new Error(`No free payment code for operation ${data.operationId}`);
+    }
+    communication = paymentCode && typeof data.communicationForCode === 'function'
+      ? data.communicationForCode(paymentCode)
+      : data.communication;
     transaction.set(ref, {
       schema_version: SCHEMA_VERSION,
       status: 'prepared',
@@ -131,15 +174,17 @@ async function prepareEventPaymentIntent(db, data) {
       expected_amount_cents: expectedAmountCents,
       allocations,
       allocation_signature: allocationSignature(allocations),
-      communication: data.communication,
-      communication_normalized: normalizePaymentCommunication(data.communication),
+      payment_code: paymentCode,
+      payment_reference: paymentCode ? paymentReferenceKey(data.eventNumber, paymentCode) : null,
+      communication,
+      communication_normalized: normalizePaymentCommunication(communication),
       prepared_at: now,
       updated_at: now,
       ...(existing.exists ? {} : { created_at: now }),
     }, { merge: true });
   });
 
-  return { id: intentId, ref, allocations, expectedAmountCents };
+  return { id: intentId, ref, allocations, expectedAmountCents, paymentCode, communication };
 }
 
 async function markEventPaymentIntentIssued(intent, messageId) {
@@ -159,8 +204,11 @@ module.exports = {
   buildInstallmentAllocations,
   buildFlatAllocations,
   buildIntentId,
+  generatePaymentCode,
   markEventPaymentIntentIssued,
   normalizePaymentCommunication,
+  PAYMENT_CODE_ALPHABET,
+  paymentReferenceKey,
   prepareEventPaymentIntent,
   toCents,
 };
