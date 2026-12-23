@@ -121,7 +121,10 @@ class AppUpdateService {
   // iTunes Lookup API — gebruikt om te checken of een versie echt live is.
   // Lookup via Apple app-id is betrouwbaarder dan bundleId; bundleId lookup
   // kan tijdelijk stale blijven na release propagation.
-  static const _iTunesLookupUrl =
+  // Apple's CDN bewaart het antwoord per exacte URL (max-age ~22 u). Een
+  // unieke query-parameter per aanvraag omzeilt die cache, zodat een nieuwe
+  // App Store-versie direct zichtbaar is.
+  static const _iTunesLookupBase =
       'https://itunes.apple.com/lookup?id=6755293289&country=be';
 
   // Android bundle ID voor Play Store check
@@ -248,7 +251,10 @@ class AppUpdateService {
   static Future<String?> _getAppStoreVersion() async {
     try {
       final response =
-          await http.get(Uri.parse(_iTunesLookupUrl)).timeout(_storeApiTimeout);
+          await http
+              .get(Uri.parse(
+                  '$_iTunesLookupBase&_=${DateTime.now().millisecondsSinceEpoch}'))
+              .timeout(_storeApiTimeout);
 
       if (response.statusCode != 200) return null;
 
