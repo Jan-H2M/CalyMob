@@ -478,4 +478,67 @@ void main() {
       );
     });
   });
+
+  group('updateMyInscription — guest payment plan', () {
+    Future<Map<String, dynamic>> addGuest({required bool planEnabled}) async {
+      await firestore
+          .collection('clubs/$clubId/operations')
+          .doc(operationId)
+          .update({
+        'payment_plan_enabled': planEnabled,
+        'payment_installments': [
+          {'id': 'a1', 'label': 'Acompte 1', 'display_order': 0},
+          {'id': 'a2', 'label': 'Acompte 2', 'display_order': 1},
+          {'id': 'a3', 'label': 'Solde', 'display_order': 2},
+        ],
+        'event_tariffs': [
+          {
+            'id': 'non_diver',
+            'label': 'Non plongeur',
+            'category': 'invite',
+            'price': 280,
+            'is_guest_tariff': true,
+            'installment_amounts': {'a1': 100, 'a2': 180, 'a3': 0},
+          },
+        ],
+      });
+      await seedInscription();
+      await service.updateMyInscription(
+        clubId: clubId,
+        operationId: operationId,
+        inscriptionId: inscriptionId,
+        selectedSupplements: const [],
+        supplementTotal: 0,
+        guests: [
+          GuestUpdate(
+            prenom: 'Marie',
+            nom: 'Dupont',
+            prix: 280,
+            tariffId: 'non_diver',
+            supplementTotal: 5,
+          ),
+        ],
+      );
+      final guests = await firestore
+          .collection(inscriptionsPath)
+          .where('is_guest', isEqualTo: true)
+          .get();
+      return guests.docs.single.data();
+    }
+
+    test('a guest added while editing gets the instalments of the tariff',
+        () async {
+      final guest = await addGuest(planEnabled: true);
+      expect(guest['installment_payments'], {
+        'a1': {'status': 'unpaid', 'amount_due': 105.0},
+        'a2': {'status': 'unpaid', 'amount_due': 180.0},
+        'a3': {'status': 'waived', 'amount_due': 0.0},
+      });
+    });
+
+    test('an event without a payment plan adds no instalments', () async {
+      final guest = await addGuest(planEnabled: false);
+      expect(guest.containsKey('installment_payments'), isFalse);
+    });
+  });
 }
