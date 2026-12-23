@@ -64,6 +64,10 @@ class ParticipantPaymentCard extends StatelessWidget {
   /// à la bonne tranche.
   final String? installmentLabel;
 
+  /// Communication issued by the server for this payment request (with its
+  /// payment code). When null the communication is built locally.
+  final String? paymentCommunication;
+
   const ParticipantPaymentCard({
     super.key,
     required this.participantFirstName,
@@ -82,6 +86,7 @@ class ParticipantPaymentCard extends StatelessWidget {
     this.instructionText = 'Le membre scanne ce QR code avec son app bancaire',
     this.isProcessing = false,
     this.installmentLabel,
+    this.paymentCommunication,
   });
 
   String get _participantFullName =>
@@ -90,7 +95,8 @@ class ParticipantPaymentCard extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     // Generate payment communication
-    final paymentCommunication = generatePaymentCommunication(
+    final paymentCommunication = this.paymentCommunication ??
+        generatePaymentCommunication(
       eventNumber: eventNumber,
       eventId: eventId,
       eventTitle: eventTitle,
@@ -391,6 +397,7 @@ Future<bool?> showParticipantPaymentCard({
   bool showConfirmButton = true,
   String instructionText = 'Le membre scanne ce QR code avec son app bancaire',
   String? installmentLabel,
+  String? paymentCommunication,
 }) {
   // Keep the lock across StatefulBuilder rebuilds (and rapid repeated taps).
   bool isProcessing = false;
@@ -416,6 +423,7 @@ Future<bool?> showParticipantPaymentCard({
           showConfirmButton: showConfirmButton,
           instructionText: instructionText,
           installmentLabel: installmentLabel,
+          paymentCommunication: paymentCommunication,
           onMarkAsPaid: () async {
             if (isProcessing) return;
             setState(() => isProcessing = true);

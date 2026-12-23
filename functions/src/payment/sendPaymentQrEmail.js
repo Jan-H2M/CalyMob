@@ -275,7 +275,7 @@ async function ensureEventNumber(db, clubId, operationId) {
  * ensureEventNumber() first so a valid code is persisted on the operation.
  * Digits in event name are replaced by French words (workaround for BNP bank bug).
  */
-function generatePaymentCommunication(eventNumber, eventId, eventTitle, eventDate, firstName, lastName, installmentLabel = '') {
+function generatePaymentCommunication(eventNumber, eventId, eventTitle, eventDate, firstName, lastName, installmentLabel = '', paymentCode = '') {
   // 1. Event code — must be a valid auto-matchable format. If missing, the
   //    caller forgot to call ensureEventNumber; fail loud rather than silently
   //    generating a doc-id substring (which would NOT auto-match at bank import).
@@ -298,6 +298,13 @@ function generatePaymentCommunication(eventNumber, eventId, eventTitle, eventDat
   const installmentText = formatInstallmentForCommunication(installmentLabel);
 
   // 5. Build communication (max 140 chars for EPC spec)
+  // With a payment code the reference alone identifies the payment request.
+  // The text behind it is for people only, so the name comes first: it is the
+  // part most likely to survive a bank that cuts the communication.
+  if (paymentCode) {
+    return `+++OP-${eventNumber}-${paymentCode}+++ ${participantName} ${installmentText} ${name}`
+      .replace(/\s+/g, ' ').trim().substring(0, 140);
+  }
   const communication = `${code} ${name} ${installmentText} ${participantName}`.trim();
   return communication.substring(0, 140);
 }
@@ -669,19 +676,21 @@ async function sendPaymentEmailForMember(db, input) {
     console.log(`📧 [sendPaymentQrEmail] Using ensured event_number=${effectiveEventNumber} for ${operationId}`);
   }
 
-  const paymentReference = generatePaymentCommunication(
+  const communicationFor = (paymentCode = '') => generatePaymentCommunication(
     effectiveEventNumber,
     operationId,
     operationTitle,
     operationDate,
     memberFirstName,
     memberLastName,
-    installmentLabel
+    installmentLabel,
+    paymentCode
   );
 
   // Snapshot immutable de ce que la carte vient de calculer. Ponto règlera
   // cette intention exacte au lieu de reconstruire plus tard le groupe depuis
-  // des inscriptions qui peuvent avoir changé entre-temps.
+  // des inscriptions qui peuvent avoir changé entre-temps. L'intention porte
+  // un code de paiement unique, placé en tête de la communication.
   const paymentIntent = await prepareEventPaymentIntent(db, {
     clubId,
     operationId,
@@ -694,8 +703,10 @@ async function sendPaymentEmailForMember(db, input) {
     flatAggregation: aggregation,
     amount,
     eventNumber: effectiveEventNumber,
-    communication: paymentReference,
+    communication: communicationFor(),
+    communicationForCode: communicationFor,
   });
+  const paymentReference = paymentIntent?.communication || communicationFor();
 
   // 6. Generate EPC payload
   const epcPayload = generateEpcPayload({
@@ -965,4 +976,11 @@ const sendPaymentQrEmail = onCall(
   }
 );
 
-module.exports = { sendPaymentQrEmail, sendPaymentEmailForMember };
+module.exports = {
+  sendPaymentQrEmail,
+  sendPaymentEmailForMember,
+  generatePaymentCommunication,
+  aggregatePaymentForInscription,
+  ensureEventNumber,
+  resolveInstallmentPaymentForInscription,
+};
