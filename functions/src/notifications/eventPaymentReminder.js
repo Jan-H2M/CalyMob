@@ -340,6 +340,10 @@ async function sendAdminNotificationEmail(db, preparedDrafts) {
   }
 }
 
+// Shared with the daily payment check, which mails the same administrator.
+exports.getAdminEmailContext = getAdminEmailContext;
+exports.ADMIN_NOTIFICATION_EMAIL = ADMIN_NOTIFICATION_EMAIL;
+
 exports.eventPaymentReminder = onSchedule(
   {
     schedule: '30 8 * * *',

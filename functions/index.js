@@ -68,6 +68,12 @@ exportFunctions(() => require('./src/payment/sendPaymentReminder'), 'sendPayment
 exportFunctions(() => require('./src/payment/recordOnSitePayment'), 'recordOnSitePayment');
 exportFunctions(() => require('./src/payment/recordPaymentCommunication'), 'recordPaymentCommunication');
 exportFunctions(() => require('./src/payment/prepareEventPaymentQr'), 'prepareEventPaymentQr');
+exportFunctions(
+  () => require('./src/payment/ensureInstallmentLines'),
+  'onInscriptionInstallmentLines',
+  'onEventPaymentPlanWritten',
+);
+exportFunctions(() => require('./src/payment/paymentIntegrityCheck'), 'paymentIntegrityCheck');
 exportFunctions(() => require('./src/payment/recordInstallmentPayment'), 'recordInstallmentPayment');
 
 // =============================================================================
