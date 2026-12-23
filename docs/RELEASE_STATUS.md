@@ -35,6 +35,15 @@ to production project `calycompta` on 2026-12-01 at 07:15:11 Europe/Brussels
 signed-in users can still read `settings/app_version`. This app release does
 not redeploy Firestore rules and does not write `settings/app_version`.
 
+## Release candidate — 1.31.6 (566)
+
+Xcode Cloud run 565 (`86766ae5-5daf-4114-a280-1b4ca815810c`, source
+`297b969`) failed only in the test action: `pod install` in
+`ci_post_clone.sh` hit CocoaPods CDN "SSL connect error" timeouts on
+2026-12-23 at 15:04 Europe/Brussels. Build 565 is consumed and was never
+uploaded to a store. 566 is the network-flake retry: identical to 565 except
+the build number. Same French notes, same approvals (section below).
+
 ## Release candidate — 1.31.6 (565)
 
 1.31.5 (564) is live on both stores (App Store since 2026-12-20). 1.31.6 adds
