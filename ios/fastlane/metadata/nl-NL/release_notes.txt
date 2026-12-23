@@ -1,1 +1,1 @@
-De locatie van een evenement wijzigen, een evenement zonder inschrijvingen verwijderen, en een startscherm in feeststemming.
+Betaling van evenementen: elke QR-code draagt nu een unieke betaalcode, en gasten die na de inschrijving worden toegevoegd krijgen hun betaalplan. Controle op updates verbeterd: de app ziet nu de laatste versie in de App Store.

@@ -1,1 +1,1 @@
-Modifier le lieu d'un événement, supprimer un événement sans inscriptions, et un écran d'accueil aux couleurs des fêtes.
+Paiement des événements : chaque QR code porte désormais un code de paiement unique, et les invités ajoutés après l'inscription reçoivent leur plan de paiement. Vérification des mises à jour corrigée : l'application voit désormais la dernière version publiée sur l'App Store.
