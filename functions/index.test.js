@@ -93,6 +93,7 @@ const deployedFunctions = [
   'onSessionMessageUnreadTimestampCreated',
   'onTargetLevelChanged',
   'onTeamMessageUnreadTimestampCreated',
+  'prepareEventPaymentQr',
   'previewDiveLocationMerge',
   'previewDiveLocationReconciliation',
   'processFormationTaskReminders',
