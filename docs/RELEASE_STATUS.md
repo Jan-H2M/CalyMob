@@ -1,6 +1,6 @@
 # CalyMob — current release status (source of truth)
 
-_Last updated: 2026-12-19. Live store queries always take precedence over this dated document._
+_Last updated: 2026-12-23. Live store queries always take precedence over this dated document._
 
 ## How `settings/app_version` is published (updated 2026-12-01)
 
@@ -34,6 +34,29 @@ to production project `calycompta` on 2026-12-01 at 07:15:11 Europe/Brussels
 `6af55368-0344-48a9-a276-c921808b4511`). The read rule is unchanged: all
 signed-in users can still read `settings/app_version`. This app release does
 not redeploy Firestore rules and does not write `settings/app_version`.
+
+## Release candidate — 1.31.6 (565)
+
+1.31.5 (564) is live on both stores (App Store since 2026-12-20). 1.31.6 adds
+to it, in the app binary: PR #306 (guests added while editing a registration
+get their instalment lines), PR #307 (the organiser's on-screen payment QR
+carries the unique payment code issued by `prepareEventPaymentQr`, with the
+previous communication as fallback) and PR #304 (the update check bypasses
+Apple's lookup cache). PR #308 is Cloud Functions only and was deployed
+separately on 2026-12-23. Xcode Cloud's latest run was 564; this candidate
+reserves build 565.
+
+Jan's instructions, 2026-12-23 Europe/Brussels: 13:08 "Kan je daarna ervoor
+zorgen dat de nieuwe versie online komt in de twee App Stores"; 13:19 "Dat was
+een ja voor beiden, hè." (submission to both stores, and without a device
+test); 14:54 "Oké, je hebt mijn akkoord voor verder te doen. Zet er vaart
+achter" (the combined French notes below, and deploying `appUpdateNudge`).
+On 2026-12-21 he had required PR #304 in the next release. French notes:
+« Paiement des événements : chaque QR code porte désormais un code de paiement
+unique, et les invités ajoutés après l'inscription reçoivent leur plan de
+paiement. Vérification des mises à jour corrigée : l'application voit
+désormais la dernière version publiée sur l'App Store. » There was no device
+or simulator test of this candidate.
 
 ## Release candidate — 1.31.5 (564)
 
