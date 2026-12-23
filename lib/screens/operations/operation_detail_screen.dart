@@ -1639,8 +1639,23 @@ class _OperationDetailScreenState extends State<OperationDetailScreen>
         }
       }
 
+      // The server issues the payment request behind this QR (payment code
+      // and allocation over the member and guests). Offline or on a mismatch
+      // the card falls back to the locally built communication.
+      final paymentCommunication =
+          await PaymentService().prepareEventPaymentCommunication(
+        clubId: widget.clubId,
+        operationId: widget.operationId,
+        participantId: participant.id,
+        expectedAmount: aggregatedAmount,
+        installmentId: openInstallment?.id,
+        installmentLabel: openInstallment?.label,
+      );
+      if (!mounted) return;
+
       final result = await showParticipantPaymentCard(
         context: context,
+        paymentCommunication: paymentCommunication,
         participantFirstName: participant.membrePrenom ?? '',
         participantLastName: participant.membreNom ?? '',
         participantEmail:

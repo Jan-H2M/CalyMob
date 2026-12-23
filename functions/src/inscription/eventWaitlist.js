@@ -4,6 +4,7 @@ const { onCall, HttpsError } = require('firebase-functions/v2/https');
 const { normalizedFunction, tariffCategory } = require('./eventTariffSafety');
 
 const REGION = 'europe-west1';
+const { initialInstallmentPayments: installmentPayments } = require('./installmentLines');
 const ACTIVE_STATUSES = new Set(['confirmed', 'pending_payment']);
 const ELEVATED_ROLES = new Set(['admin', 'superadmin', 'validateur']);
 
@@ -299,29 +300,6 @@ function selectedSupplements(operation, requestedIds) {
     }
     return { id: supplement.id, name: cleanAuditText(supplement.name, '', 160), price: Number(supplement.price) };
   });
-}
-
-function installmentPayments(operation, tariff, supplementTotal) {
-  if (operation.payment_plan_enabled !== true || !Array.isArray(operation.payment_installments)) return {};
-  const amounts = tariff && typeof tariff.installment_amounts === 'object'
-    ? tariff.installment_amounts : {};
-  const result = {};
-  let extraApplied = supplementTotal <= 0;
-  for (const installment of operation.payment_installments) {
-    if (!installment || typeof installment.id !== 'string' || !installment.id) continue;
-    let amount = Number(amounts[installment.id] || 0);
-    if (!Number.isFinite(amount) || amount < 0) amount = 0;
-    if (!extraApplied && amount > 0) {
-      amount += supplementTotal;
-      extraApplied = true;
-    }
-    result[installment.id] = { status: amount > 0 ? 'unpaid' : 'waived', amount_due: amount };
-  }
-  const firstId = operation.payment_installments.find(item => item && result[item.id])?.id;
-  if (!extraApplied && firstId) {
-    result[firstId] = { status: 'unpaid', amount_due: result[firstId].amount_due + supplementTotal };
-  }
-  return result;
 }
 
 function paymentRequiredForOperation(operation) {

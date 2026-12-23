@@ -12,6 +12,7 @@ import '../models/participant_operation.dart';
 import '../models/supplement.dart';
 import '../models/tariff.dart';
 import '../models/user_event_registration.dart';
+import '../utils/installment_plan.dart';
 import '../utils/tariff_utils.dart';
 import 'refund_service.dart';
 
@@ -2127,6 +2128,13 @@ class OperationService {
 
           if (guest.inscriptionId == null) {
             // New guest — create document
+            // Same payment lines as a guest added at registration: without
+            // them the instalment QR and bank matching skip this guest.
+            final guestInstallments = initialInstallmentPayments(
+              operation: operation,
+              tariffId: guest.tariffId,
+              supplementTotal: guest.supplementTotal,
+            );
             final guestData = {
               'operation_id': operationId,
               'membre_id': guestId,
@@ -2145,6 +2153,10 @@ class OperationService {
                   '${existingData['membre_prenom'] ?? ''} ${existingData['membre_nom'] ?? ''}'
                       .trim(),
               if (guest.tariffId != null) 'tariff_id': guest.tariffId,
+              if (guestInstallments.isNotEmpty)
+                'installment_payments': guestInstallments.map(
+                  (id, payment) => MapEntry(id, payment.toMap()),
+                ),
               'created_at': FieldValue.serverTimestamp(),
               'updated_at': FieldValue.serverTimestamp(),
               'created_by': actorId,

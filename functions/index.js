@@ -67,6 +67,13 @@ exportFunctions(() => require('./src/payment/sendPaymentReminder'), 'sendPayment
 // this action but may not write accounting fields directly.
 exportFunctions(() => require('./src/payment/recordOnSitePayment'), 'recordOnSitePayment');
 exportFunctions(() => require('./src/payment/recordPaymentCommunication'), 'recordPaymentCommunication');
+exportFunctions(() => require('./src/payment/prepareEventPaymentQr'), 'prepareEventPaymentQr');
+exportFunctions(
+  () => require('./src/payment/ensureInstallmentLines'),
+  'onInscriptionInstallmentLines',
+  'onEventPaymentPlanWritten',
+);
+exportFunctions(() => require('./src/payment/paymentIntegrityCheck'), 'paymentIntegrityCheck');
 exportFunctions(() => require('./src/payment/recordInstallmentPayment'), 'recordInstallmentPayment');
 
 // =============================================================================

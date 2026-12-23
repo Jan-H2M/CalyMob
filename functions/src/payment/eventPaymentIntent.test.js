@@ -2,8 +2,13 @@ const {
   allocationSignature,
   buildInstallmentAllocations,
   buildIntentId,
+  generatePaymentCode,
   normalizePaymentCommunication,
+  PAYMENT_CODE_ALPHABET,
+  paymentReferenceKey,
+  prepareEventPaymentIntent,
 } = require('./eventPaymentIntent');
+const { generatePaymentCommunication } = require('./sendPaymentQrEmail');
 
 describe('eventPaymentIntent', () => {
   test('snapshots a member and all open guests without folding amounts into the member', () => {
@@ -58,5 +63,85 @@ describe('eventPaymentIntent', () => {
     const b = [...a].reverse();
     expect(allocationSignature(a)).toBe(allocationSignature(b));
     expect(buildIntentId('op', 'payer', 'inst', a)).toBe(buildIntentId('op', 'payer', 'inst', b));
+  });
+
+  describe('payment code', () => {
+    function fakeDb({ existing = null, takenCodes = [] } = {}) {
+      const writes = [];
+      const ref = { id: 'intent' };
+      const query = (filters = {}) => ({
+        where: (field, _op, value) => query({ ...filters, [field]: value }),
+        limit: () => ({ kind: 'query', filters }),
+      });
+      const collection = { doc: () => ref, ...query() };
+      const db = {
+        collection: () => ({ doc: () => ({ collection: () => collection }) }),
+        runTransaction: async (handler) => handler({
+          get: async (target) => (target.kind === 'query'
+            ? { empty: !takenCodes.includes(target.filters.payment_code) }
+            : { exists: Boolean(existing), get: (field) => existing?.[field] }),
+          set: (_ref, value) => writes.push(value),
+        }),
+      };
+      return { db, writes };
+    }
+    const input = {
+      clubId: 'calypso', operationId: 'op', participantId: 'payer', eventNumber: 'SAAAL',
+      installmentId: 'a1', installmentLabel: 'Acompte 1', amount: 200,
+      memberFirstName: 'Patrick', memberLastName: 'BAUFFE',
+      installmentPayment: { ownOpen: true, amountDue: 100, guests: [{ inscriptionId: 'guest', name: 'Marie V', prix: 100 }] },
+      communication: 'legacy',
+      communicationForCode: (code) => generatePaymentCommunication(
+        'SAAAL', 'op', 'EDM 2027 - Colera', null, 'Patrick', 'BAUFFE', 'Acompte 1', code),
+    };
+
+    test('uses only consonants and four letters', () => {
+      for (let index = 0; index < 200; index += 1) {
+        expect(generatePaymentCode()).toMatch(/^[BCDFGHJKLMNPQRSTVWXZ]{4}$/);
+      }
+      expect(PAYMENT_CODE_ALPHABET).not.toMatch(/[AEIOUY]/);
+      expect(paymentReferenceKey('SAAAL', 'KQTM')).toBe('OP-SAAAL-KQTM');
+    });
+
+    test('the reference with code fits in the 30 characters every bank passes on', () => {
+      const communication = input.communicationForCode('KQTM');
+      expect(communication.startsWith('+++OP-SAAAL-KQTM+++ Patrick BAUFFE Tranche 1')).toBe(true);
+      expect('+++OP-SAAAL-KQTM+++'.length).toBeLessThanOrEqual(30);
+      expect('+++OP-300006-KQTM+++'.length).toBeLessThanOrEqual(30);
+      expect(communication.length).toBeLessThanOrEqual(140);
+    });
+
+    test('stores a free code and puts it in the communication', async () => {
+      const codes = ['BBBB', 'KQTM'];
+      const { db, writes } = fakeDb({ takenCodes: ['BBBB'] });
+      let call = 0;
+      const randomInt = () => {
+        const code = codes[Math.min(Math.floor(call / 4), codes.length - 1)];
+        const index = PAYMENT_CODE_ALPHABET.indexOf(code[call % 4]);
+        call += 1;
+        return index;
+      };
+      const intent = await prepareEventPaymentIntent(db, { ...input, randomInt });
+      expect(intent.paymentCode).toBe('KQTM');
+      expect(writes[0].payment_code).toBe('KQTM');
+      expect(writes[0].payment_reference).toBe('OP-SAAAL-KQTM');
+      expect(writes[0].communication.startsWith('+++OP-SAAAL-KQTM+++ ')).toBe(true);
+      expect(intent.communication).toBe(writes[0].communication);
+    });
+
+    test('a card that is sent again keeps its code', async () => {
+      const { db, writes } = fakeDb({ existing: { status: 'issued', payment_code: 'DFGH' } });
+      const intent = await prepareEventPaymentIntent(db, input);
+      expect(intent.paymentCode).toBe('DFGH');
+      expect(writes[0].communication.startsWith('+++OP-SAAAL-DFGH+++ ')).toBe(true);
+    });
+
+    test('without a valid event number the legacy communication is kept', async () => {
+      const { db, writes } = fakeDb();
+      const intent = await prepareEventPaymentIntent(db, { ...input, eventNumber: null });
+      expect(intent.paymentCode).toBeNull();
+      expect(writes[0].communication).toBe('legacy');
+      expect(writes[0].payment_reference).toBeNull();
+    });
   });
 });

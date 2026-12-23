@@ -15,6 +15,49 @@ class PaymentService {
   // EPC QR CODE PAYMENT EMAIL
   // ===========================================================================
 
+  /// Asks the server for the payment communication of a QR shown on screen.
+  ///
+  /// The server creates the same payment request (amount, payment code and
+  /// allocation over the member and guests) as for the QR sent by email, so
+  /// the bank transfer can be matched on its code. Returns null when the
+  /// server cannot be reached or its amount differs from [expectedAmount];
+  /// the caller then falls back to the locally built communication.
+  Future<String?> prepareEventPaymentCommunication({
+    required String clubId,
+    required String operationId,
+    required String participantId,
+    required double expectedAmount,
+    String? installmentId,
+    String? installmentLabel,
+  }) async {
+    try {
+      final result =
+          await _functions.httpsCallable('prepareEventPaymentQr').call({
+        'clubId': clubId,
+        'operationId': operationId,
+        'participantId': participantId,
+        if (installmentId != null) 'installmentId': installmentId,
+        if (installmentLabel != null) 'installmentLabel': installmentLabel,
+      }).timeout(const Duration(seconds: 8));
+      final data = result.data;
+      if (data is! Map) return null;
+      final communication = data['communication'];
+      final amount = data['amount'];
+      if (communication is! String || communication.isEmpty || amount is! num) {
+        return null;
+      }
+      if ((amount * 100).round() != (expectedAmount * 100).round()) {
+        debugPrint(
+            '⚠️ prepareEventPaymentQr amount $amount differs from $expectedAmount');
+        return null;
+      }
+      return communication;
+    } catch (e) {
+      debugPrint('⚠️ prepareEventPaymentQr unavailable: $e');
+      return null;
+    }
+  }
+
   /// Sends an email with EPC QR code for event payment
   ///
   /// Parameters:
