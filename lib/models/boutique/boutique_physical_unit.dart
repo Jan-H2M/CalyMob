@@ -20,13 +20,13 @@ class BoutiquePhysicalUnit {
   Map<String, dynamic> get selection => {'id': id, 'revision': revision};
   String get stage => switch (finish) {
         'unembroidered' => 'À contrôler',
-        'to_jim' => 'Prévu pour Jim',
+        'to_jim' => 'Prévu pour l’atelier broderie',
         'at_jim' => data['workshopReady'] == true
-            ? 'Terminé chez Jim'
-            : 'En cours chez Jim',
+            ? 'Terminé à l’atelier broderie'
+            : 'En cours à l’atelier broderie',
         'returned_embroidered' => 'Broderie terminée',
         'not_required_reviewed' => 'Sans broderie · contrôlé',
-        'shipped_from_jim' => 'Expédié par Jim',
+        'shipped_from_jim' => 'Expédié par l’atelier broderie',
         _ => 'Préparation à vérifier',
       };
 }

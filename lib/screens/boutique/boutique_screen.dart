@@ -87,7 +87,7 @@ class _BoutiqueGestionMenu extends StatelessWidget {
                 const SizedBox(height: 12),
                 _BoutiqueHomeCard(
                     icon: Icons.content_cut_outlined,
-                    title: 'Atelier Jim',
+                    title: 'Atelier broderie',
                     subtitle: 'Suivre les pièces et la broderie.',
                     onTap: () => open(BoutiqueAtelierScreen(
                         clubId: clubId, service: service))),

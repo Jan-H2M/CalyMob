@@ -64,12 +64,12 @@ void main() {
     // The Boutique hub deliberately runs a continuous ocean animation.
     await tester.pump();
     await tester.pump(const Duration(milliseconds: 400));
-    expect(find.text('Atelier Jim'), findsNothing);
+    expect(find.text('Atelier broderie'), findsNothing);
     expect(find.text('Commandes clients'), findsNothing);
     await tester.tap(find.text('Gestion Boutique'));
     await tester.pump();
     await tester.pump(const Duration(milliseconds: 400));
-    expect(find.text('Atelier Jim'), findsOneWidget);
+    expect(find.text('Atelier broderie'), findsOneWidget);
     expect(find.text('Commandes clients'), findsOneWidget);
     await tester.scrollUntilVisible(find.text('Remise et actions'), 300,
         scrollable: find.byType(Scrollable).last);
@@ -121,9 +121,9 @@ void main() {
     await tester.binding.handlePopRoute();
     await tester.pump();
     await tester.pump(const Duration(milliseconds: 400));
-    await tester.scrollUntilVisible(find.text('Atelier Jim'), -300,
+    await tester.scrollUntilVisible(find.text('Atelier broderie'), -300,
         scrollable: find.byType(Scrollable).last);
-    expect(find.text('Atelier Jim'), findsOneWidget);
+    expect(find.text('Atelier broderie'), findsOneWidget);
     await tester.binding.handlePopRoute();
     await tester.pump();
     await tester.pump(const Duration(milliseconds: 400));

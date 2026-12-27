@@ -41,7 +41,7 @@ class _BoutiqueStockSessionScreenState
     'move': 'Changer de lieu',
     'prepareJim': 'Préparer la broderie',
     'confirmJim': 'En fabrication',
-    'finishJim': 'Broderie terminée chez Jim',
+    'finishJim': 'Broderie terminée à l’atelier',
     'reviewPlain': 'Contrôler les articles sans broderie',
     'dispatch': 'Confier un transport / point d’enlèvement',
   };
@@ -49,7 +49,7 @@ class _BoutiqueStockSessionScreenState
     'move':
         'Seul le lieu change. La finition et la réservation client sont conservées.',
     'prepareJim':
-        'Les pièces restent au lieu actuel, en attente du départ chez Jim.',
+        'Les pièces restent au lieu actuel, en attente du départ à l’atelier broderie.',
     'confirmJim': 'Met les pièces en fabrication sans changer leur lieu.',
     'finishJim':
         'La broderie est terminée. Le lieu ne change pas et les acheteurs ne sont pas encore avertis.',
@@ -309,7 +309,7 @@ class _BoutiqueStockSessionScreenState
               'Sélectionnez d’abord les pièces, puis choisissez une action commune. Rien ne change avant votre confirmation.'),
           const SizedBox(height: 8),
           const Text(
-              'Le lieu et la finition sont distincts : déplacer les pièces ne les marque pas comme brodées. Les étapes chez Jim et le contrôle restent à confirmer séparément.'),
+              'Le lieu et la finition sont distincts : déplacer les pièces ne les marque pas comme brodées. Les étapes à l’atelier broderie et le contrôle restent à confirmer séparément.'),
           const SizedBox(height: 16),
           Text(
               '1 · Sélection · ${_selection.units.length}/${widget.moveOnly ? 100 : 50} pièce(s)',
