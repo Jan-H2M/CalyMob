@@ -30,7 +30,7 @@ const boutiqueBatchActions = {
   'dispatch': 'Confier un transport / point d’enlèvement',
   'prepareJim': 'Préparer la broderie',
   'confirmJim': 'En fabrication',
-  'finishJim': 'Broderie terminée chez Jim',
+  'finishJim': 'Broderie terminée à l’atelier',
   'reviewPlain': 'Contrôler les articles sans broderie',
   'setCustomStatus': 'Statut libre',
 };
@@ -55,10 +55,10 @@ String? boutiqueBatchBlockedReason(
       }
     case 'confirmJim':
       if (unit.finish != 'to_jim' || unit.data['requiresEmbroidery'] == false) {
-        return 'Départ chez Jim non préparé';
+        return 'Départ à l’atelier non préparé';
       }
     case 'finishJim':
-      if (unit.finish != 'at_jim') return 'Pas en cours de broderie chez Jim';
+      if (unit.finish != 'at_jim') return 'Pas en cours de broderie à l’atelier';
       if (unit.data['workshopReady'] == true) return 'Broderie déjà terminée';
     case 'reviewPlain':
       if (unit.finish != 'unembroidered') return 'Déjà contrôlé ou autre étape';
@@ -625,7 +625,7 @@ class _WizardState extends State<BoutiqueActionWizardScreen> {
           'confirmJim' =>
             'Confirme le début de la broderie. Le lieu reste inchangé.',
           'finishJim' =>
-            'Marque la broderie terminée chez Jim. Aucun déplacement ni message client.',
+            'Marque la broderie terminée à l’atelier. Aucun déplacement ni message client.',
           'reviewPlain' =>
             'Uniquement les articles confirmés sans broderie. Aucun besoin de broderie ne peut être contourné.',
           'setCustomStatus' =>

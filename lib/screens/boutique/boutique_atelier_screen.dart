@@ -24,7 +24,7 @@ class _State extends State<BoutiqueAtelierScreen> {
   final _expanded = <String>{'todo', 'ready'};
   static const names = {
     'todo': 'À faire',
-    'stock': 'Stock club chez Jim',
+    'stock': 'Stock club à l’atelier broderie',
     'ready': 'Broderie terminée',
     'done': 'Terminé / expédié',
     'damaged': 'Broderies ratées'
@@ -265,9 +265,9 @@ class _State extends State<BoutiqueAtelierScreen> {
         .toList();
     final locked = _busy || _pending != null;
     return BoutiqueOperationsScaffold(
-        title: 'Atelier Jim',
+        title: 'Atelier broderie',
         body: ListView(padding: const EdgeInsets.all(16), children: [
-          const Text('Pièces chez Jim : commandes clients et stock club.'),
+          const Text('Pièces à l’atelier broderie : commandes clients et stock club.'),
           const SizedBox(height: 12),
           TextField(
               onChanged: (v) => setState(() => _query = v.trim().toLowerCase()),

@@ -142,7 +142,7 @@ void main() {
     expect(find.text('Changer de lieu'), findsOneWidget);
     expect(find.text('Préparer la broderie'), findsOneWidget);
     expect(find.text('En fabrication'), findsOneWidget);
-    expect(find.text('Broderie terminée chez Jim'), findsOneWidget);
+    expect(find.text('Broderie terminée à l’atelier'), findsOneWidget);
     expect(find.text('Contrôler les articles sans broderie'), findsOneWidget);
     expect(
         find.text('Confier un transport / point d’enlèvement'), findsOneWidget);
