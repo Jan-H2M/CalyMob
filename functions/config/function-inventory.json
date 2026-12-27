@@ -1812,6 +1812,11 @@
       "reason": "New event settings audit trigger, not present in the recorded live inventory."
     },
     {
+      "name": "onOperationOpened",
+      "sourcePath": "functions/src/notifications/onOperationOpened.js",
+      "reason": "New Firestore update trigger for outdoor events opened from a draft, not present in the recorded live inventory."
+    },
+    {
       "name": "dailyMedicalExpiryReminder",
       "sourcePath": "functions/src/notifications/dailyMedicalExpiryReminder.js",
       "reason": "Present on dev, absent from the live inventory; no activation authorized by COM-155."

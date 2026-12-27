@@ -204,9 +204,11 @@ exports.onInscriptionPaidMarkPresent = onInscriptionPaidMarkPresent;
 const { cleanupOldMessages } = require('./src/maintenance/cleanupOldMessages');
 exports.cleanupOldMessages = cleanupOldMessages;
 
-// Push notification when a new outdoor event/dive is created
+// Push notification when an outdoor event/dive is created open or opened from a draft
 const { onNewOperation } = require('./src/notifications/onNewOperation');
 exports.onNewOperation = onNewOperation;
+const { onOperationOpened } = require('./src/notifications/onOperationOpened');
+exports.onOperationOpened = onOperationOpened;
 exports.onEventSettingsUpdated = require('./src/audit/onEventSettingsUpdated').onEventSettingsUpdated;
 
 // Push notification when a member self-declares a LIFRAS exercise from CalyMob
