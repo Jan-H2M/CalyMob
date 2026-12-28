@@ -9,6 +9,42 @@ import '../../widgets/boutique/boutique_access_guard.dart';
 import '../../widgets/boutique/boutique_product_image.dart';
 import '../../widgets/ocean/ocean_gradient_background.dart';
 
+// These catalog images have opaque filenames, so match their verified paths
+// rather than assuming that a gallery position always represents a color.
+String? _bonnetVariantImage(BoutiqueProduct product, BoutiqueVariant? variant) {
+  if (product.id != 'wordans-bf045') return null;
+  const paths = {
+    'BF445-OS':
+        '/files/model_specifications/2016/6/17/282253/282253_mediumbig.jpg',
+    'BF445-OS-ROUGE':
+        '/files/model_specifications/2020/1/27/1050213/1050213_mediumbig.jpg',
+  };
+  const memberPhotos = {
+    'BF445-OS': '-bf445-membre-bleu.png',
+    'BF445-OS-ROUGE': '-bf445-membre-rouge.png',
+  };
+  final path = paths[variant?.sku];
+  if (path == null) return null;
+  final memberPhoto = memberPhotos[variant?.sku];
+  String? supplierImage;
+  for (final image in product.images) {
+    final url = BoutiqueProductImage.resolveUrl(image);
+    final uri = url == null ? null : Uri.tryParse(url);
+    if (uri?.host == 'firebasestorage.googleapis.com' &&
+        uri!.pathSegments.isNotEmpty &&
+        uri.pathSegments.last
+            .startsWith('clubs/calypso/boutique/products/wordans-bf045/') &&
+        memberPhoto != null &&
+        uri.pathSegments.last.endsWith(memberPhoto)) {
+      return url;
+    }
+    if (uri?.host == 'assets.wordans.be' && uri?.path == path) {
+      supplierImage = url;
+    }
+  }
+  return supplierImage;
+}
+
 class BoutiqueProductDetailScreen extends StatefulWidget {
   final BoutiqueProduct product;
   final BoutiqueCartItem? editingItem;
@@ -40,7 +76,7 @@ class _BoutiqueProductDetailScreenState
     _selectedVariant = editingItem == null
         ? (widget.product.variants.length == 1
             ? widget.product.variants.first
-            : null)  // multiple variants → user must choose explicitly
+            : null) // multiple variants → user must choose explicitly
         : widget.product.variants
             .where((variant) => variant.id == editingItem.variantId)
             .firstOrNull;
@@ -104,7 +140,11 @@ class _BoutiqueProductDetailScreenState
           child: ListView(
             padding: const EdgeInsets.fromLTRB(16, 8, 16, 24),
             children: [
-              _ProductImages(images: widget.product.images),
+              _ProductImages(
+                images: widget.product.images,
+                selectedVariantImage:
+                    _bonnetVariantImage(widget.product, _selectedVariant),
+              ),
               const SizedBox(height: 14),
               Material(
                 color: Colors.white,
@@ -280,7 +320,8 @@ class _BoutiqueProductDetailScreenState
   }
 
   bool get _canPrepareOrder {
-    if (widget.product.variants.length > 1 && _selectedVariant == null) return false;
+    if (widget.product.variants.length > 1 && _selectedVariant == null)
+      return false;
     if (_quantity < _minimumQuantity) return false;
     final variant = _selectedVariant;
     final hasStock =
@@ -336,7 +377,8 @@ class _BoutiqueProductDetailScreenState
       ),
       productId: widget.product.id,
       productName: widget.product.name,
-      imageUrl: BoutiqueProductImage.firstUrl(widget.product.images),
+      imageUrl: _bonnetVariantImage(widget.product, variant) ??
+          BoutiqueProductImage.firstUrl(widget.product.images),
       supplierId: widget.product.supplierId,
       variantId: variant?.id ?? 'standard',
       variantLabel: variant?.label ?? 'Standard',
@@ -933,8 +975,9 @@ class _ZoneDropdown extends StatelessWidget {
 
 class _ProductImages extends StatefulWidget {
   final List<String> images;
+  final String? selectedVariantImage;
 
-  const _ProductImages({required this.images});
+  const _ProductImages({required this.images, this.selectedVariantImage});
 
   @override
   State<_ProductImages> createState() => _ProductImagesState();
@@ -947,7 +990,34 @@ class _ProductImagesState extends State<_ProductImages> {
   @override
   void initState() {
     super.initState();
-    _pageController = PageController();
+    final index = _imageIndex(widget.selectedVariantImage);
+    _selectedIndex = index < 0 ? 0 : index;
+    _pageController = PageController(initialPage: _selectedIndex);
+  }
+
+  int _imageIndex(String? image) => image == null
+      ? -1
+      : widget.images
+          .map(BoutiqueProductImage.resolveUrl)
+          .whereType<String>()
+          .toList()
+          .indexOf(image);
+
+  @override
+  void didUpdateWidget(covariant _ProductImages oldWidget) {
+    super.didUpdateWidget(oldWidget);
+    if (oldWidget.selectedVariantImage == widget.selectedVariantImage) return;
+    final image = widget.selectedVariantImage;
+    final index = _imageIndex(image);
+    if (index < 0) return;
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (!mounted ||
+          widget.selectedVariantImage != image ||
+          !_pageController.hasClients) {
+        return;
+      }
+      _moveTo(index, widget.images.length);
+    });
   }
 
   @override
