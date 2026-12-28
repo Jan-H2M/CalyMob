@@ -225,6 +225,106 @@ void main() {
   );
 
   testWidgets(
+      'bonnet color selects its image without removing the member photo',
+      (tester) async {
+    await _pumpProduct(tester,
+        cart: cart, product: _bonnet(includeMemberMockups: true));
+
+    int page() => tester
+        .widget<PageView>(find.byType(PageView))
+        .controller!
+        .page!
+        .round();
+    expect(page(), 0); // Member photo remains the initial gallery image.
+
+    Future<void> select(String label) async {
+      await tester
+          .ensureVisible(find.byType(DropdownButtonFormField<BoutiqueVariant>));
+      await tester.pump();
+      await tester.tap(find.byType(DropdownButtonFormField<BoutiqueVariant>));
+      await tester.pump(const Duration(milliseconds: 300));
+      await tester.tap(find.text(label).last);
+      await tester.pump();
+      await tester.pump(const Duration(milliseconds: 300));
+      await tester.pump(const Duration(milliseconds: 300));
+    }
+
+    await select('Rouge classique');
+    expect(page(), 4);
+    await select('Bleu marine');
+    expect(page(), 3);
+
+    await tester.ensureVisible(find.byTooltip('Photo précédente'));
+    await tester.pump();
+    await tester.tap(find.byTooltip('Photo précédente'));
+    await tester.pump();
+    await tester.pump(const Duration(milliseconds: 300));
+    expect(page(), 2); // Manual browsing remains available.
+  });
+
+  testWidgets('missing color image does not select an unrelated photo',
+      (tester) async {
+    await _pumpProduct(tester, cart: cart, product: _bonnet(includeRed: false));
+    await tester
+        .ensureVisible(find.byType(DropdownButtonFormField<BoutiqueVariant>));
+    await tester.pump();
+    await tester.tap(find.byType(DropdownButtonFormField<BoutiqueVariant>));
+    await tester.pump(const Duration(milliseconds: 300));
+    await tester.tap(find.text('Rouge classique').last);
+    await tester.pump();
+    await tester.pump(const Duration(milliseconds: 300));
+    expect(tester.widget<PageView>(find.byType(PageView)).controller!.page, 0);
+  });
+
+  testWidgets('uses the supplier image when the member mockup is unavailable',
+      (tester) async {
+    await _pumpProduct(tester, cart: cart, product: _bonnet());
+    await tester
+        .ensureVisible(find.byType(DropdownButtonFormField<BoutiqueVariant>));
+    await tester.pump();
+    await tester.tap(find.byType(DropdownButtonFormField<BoutiqueVariant>));
+    await tester.pump(const Duration(milliseconds: 300));
+    await tester.tap(find.text('Rouge classique').last);
+    await tester.pump();
+    await tester.pump(const Duration(milliseconds: 300));
+    await tester.pump(const Duration(milliseconds: 300));
+    expect(tester.widget<PageView>(find.byType(PageView)).controller!.page, 1);
+  });
+
+  testWidgets('editing a red bonnet starts on its matching image',
+      (tester) async {
+    const editingItem = BoutiqueCartItem(
+      key: 'red-line',
+      productId: 'wordans-bf045',
+      productName: 'Bonnet',
+      supplierId: 'wordans',
+      variantId: 'red',
+      variantLabel: 'Rouge classique',
+      deliveryMode: 'pool_pickup',
+      deliveryLabel: 'Retrait piscine',
+      qty: 1,
+      unitPrice: 23.05,
+      deliverySurcharge: 0,
+      personalization: {},
+    );
+    await _pumpHost(tester,
+        cart: cart,
+        product: _bonnet(includeMemberMockups: true),
+        editingItem: editingItem);
+    await tester.tap(find.text('Ouvrir le produit'));
+    await tester.pump();
+    await tester.pump(const Duration(milliseconds: 350));
+    expect(tester.widget<PageView>(find.byType(PageView)).controller!.page, 4);
+    final save = find.textContaining('Mettre à jour le panier');
+    await tester.ensureVisible(save);
+    await tester.pump();
+    await tester.tap(save);
+    await tester.pump();
+    expect(cart.replacementItems.single.imageUrl,
+        contains('bf445-membre-rouge.png'));
+  });
+
+  testWidgets(
     'add flow returns without SnackBar and leaves host action clickable',
     (tester) async {
       final hostKey = GlobalKey<_ProductHostState>();
@@ -344,9 +444,24 @@ BoutiqueProduct _multiVariantProduct() {
     pricing: const BoutiquePrice(salePrice: 15, currency: 'EUR'),
     inventoryMode: BoutiqueInventoryMode.tracked,
     variants: const [
-      BoutiqueVariant(id: 's', label: 'S', attributes: {}, stockCount: 5, allowBackorder: false),
-      BoutiqueVariant(id: 'm', label: 'M', attributes: {}, stockCount: 5, allowBackorder: false),
-      BoutiqueVariant(id: 'l', label: 'L', attributes: {}, stockCount: 5, allowBackorder: false),
+      BoutiqueVariant(
+          id: 's',
+          label: 'S',
+          attributes: {},
+          stockCount: 5,
+          allowBackorder: false),
+      BoutiqueVariant(
+          id: 'm',
+          label: 'M',
+          attributes: {},
+          stockCount: 5,
+          allowBackorder: false),
+      BoutiqueVariant(
+          id: 'l',
+          label: 'L',
+          attributes: {},
+          stockCount: 5,
+          allowBackorder: false),
     ],
     deliveryModes: const [BoutiqueDeliveryMode.poolPickup],
     deliverySurcharges: const {},
@@ -354,6 +469,46 @@ BoutiqueProduct _multiVariantProduct() {
     personalization: null,
   );
 }
+
+BoutiqueProduct _bonnet(
+        {bool includeRed = true, bool includeMemberMockups = false}) =>
+    BoutiqueProduct(
+      id: 'wordans-bf045',
+      name: 'Bonnet Calypso',
+      description: '',
+      category: BoutiqueProductCategory.vetements,
+      supplierId: 'wordans',
+      images: [
+        'https://example.com/member.png',
+        if (includeRed)
+          'https://assets.wordans.be/files/model_specifications/2020/1/27/1050213/1050213_mediumbig.jpg?changed',
+        'https://assets.wordans.be/files/model_specifications/2016/6/17/282253/282253_mediumbig.jpg?changed',
+        if (includeMemberMockups)
+          'https://firebasestorage.googleapis.com/v0/b/calycompta.firebasestorage.app/o/clubs%2Fcalypso%2Fboutique%2Fproducts%2Fwordans-bf045%2Fexample-bf445-membre-bleu.png?alt=media',
+        if (includeMemberMockups)
+          'https://firebasestorage.googleapis.com/v0/b/calycompta.firebasestorage.app/o/clubs%2Fcalypso%2Fboutique%2Fproducts%2Fwordans-bf045%2Fexample-bf445-membre-rouge.png?alt=media',
+      ],
+      pricing: const BoutiquePrice(salePrice: 23.05, currency: 'EUR'),
+      inventoryMode: BoutiqueInventoryMode.preorder,
+      variants: const [
+        BoutiqueVariant(
+            id: 'blue',
+            label: 'Bleu marine',
+            sku: 'BF445-OS',
+            attributes: {},
+            allowBackorder: true),
+        BoutiqueVariant(
+            id: 'red',
+            label: 'Rouge classique',
+            sku: 'BF445-OS-ROUGE',
+            attributes: {},
+            allowBackorder: true),
+      ],
+      deliveryModes: const [BoutiqueDeliveryMode.poolPickup],
+      deliverySurcharges: const {},
+      visibility: 'published',
+      personalization: null,
+    );
 
 BoutiqueProduct _product({bool personalization = true}) {
   return BoutiqueProduct(
