@@ -309,7 +309,7 @@ class _ForcePasswordChangeScreenState extends State<ForcePasswordChangeScreen> {
                       ),
                     ),
                     style: ElevatedButton.styleFrom(
-                      backgroundColor: _validation.isValid
+                      foregroundColor: Colors.white, backgroundColor: _validation.isValid
                           ? AppColors.middenblauw
                           : Colors.grey,
                       shape: RoundedRectangleBorder(

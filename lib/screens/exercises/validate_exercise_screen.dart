@@ -362,7 +362,7 @@ class _ValidateExerciseScreenState extends State<ValidateExerciseScreen> {
                     child: ElevatedButton(
                       onPressed: _isSubmitting ? null : _handleSubmit,
                       style: ElevatedButton.styleFrom(
-                        backgroundColor: Colors.teal,
+                        foregroundColor: Colors.white, backgroundColor: Colors.teal,
                         shape: RoundedRectangleBorder(
                           borderRadius: BorderRadius.circular(12),
                         ),

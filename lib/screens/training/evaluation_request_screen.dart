@@ -315,7 +315,7 @@ class _EvaluationRequestScreenState extends State<EvaluationRequestScreen> {
           label: Text(_submitting ? 'Envoi…' : 'Envoyer la demande'),
           style: FilledButton.styleFrom(
               minimumSize: const Size.fromHeight(52),
-              backgroundColor: AppColors.oranje),
+              foregroundColor: Colors.white, backgroundColor: AppColors.oranje),
         ),
         const SizedBox(height: 8),
         const Text(

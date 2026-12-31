@@ -180,7 +180,7 @@ class _SettingsScreenState extends State<SettingsScreen> {
             ),
             ElevatedButton(
               onPressed: () => Navigator.pop(context, true),
-              style: ElevatedButton.styleFrom(backgroundColor: Colors.red),
+              style: ElevatedButton.styleFrom(foregroundColor: Colors.white, backgroundColor: Colors.red),
               child: const Text('Désactiver',
                   style: TextStyle(color: Colors.white)),
             ),
@@ -633,7 +633,7 @@ class _SettingsScreenState extends State<SettingsScreen> {
             ),
             ElevatedButton(
               onPressed: () => Navigator.pop(context, true),
-              style: ElevatedButton.styleFrom(backgroundColor: Colors.red),
+              style: ElevatedButton.styleFrom(foregroundColor: Colors.white, backgroundColor: Colors.red),
               child: const Text('Supprimer',
                   style: TextStyle(color: Colors.white)),
             ),
@@ -1531,7 +1531,7 @@ class _SettingsScreenState extends State<SettingsScreen> {
           ),
           ElevatedButton(
             onPressed: () => Navigator.pop(ctx, true),
-            style: ElevatedButton.styleFrom(backgroundColor: Colors.red),
+            style: ElevatedButton.styleFrom(foregroundColor: Colors.white, backgroundColor: Colors.red),
             child: const Text(
               'Déconnecter',
               style: TextStyle(color: Colors.white),

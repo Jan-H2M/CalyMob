@@ -278,7 +278,7 @@ class _FaceCameraScreenState extends State<FaceCameraScreen> {
                         style: TextStyle(color: Colors.white),
                       ),
                       style: ElevatedButton.styleFrom(
-                        backgroundColor: Colors.green,
+                        foregroundColor: Colors.white, backgroundColor: Colors.green,
                         padding: const EdgeInsets.symmetric(vertical: 12),
                       ),
                     ),

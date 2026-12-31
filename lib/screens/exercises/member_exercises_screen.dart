@@ -163,7 +163,7 @@ class _MemberExercisesScreenState extends State<MemberExercisesScreen> {
           ),
           ElevatedButton(
             onPressed: () => Navigator.pop(context, true),
-            style: ElevatedButton.styleFrom(backgroundColor: Colors.red),
+            style: ElevatedButton.styleFrom(foregroundColor: Colors.white, backgroundColor: Colors.red),
             child:
                 const Text('Supprimer', style: TextStyle(color: Colors.white)),
           ),
@@ -1017,7 +1017,7 @@ class _MemberExercisesScreenState extends State<MemberExercisesScreen> {
               },
               icon: const Icon(Icons.add),
               label: const Text('Valider un exercice'),
-              style: ElevatedButton.styleFrom(backgroundColor: Colors.teal),
+              style: ElevatedButton.styleFrom(foregroundColor: Colors.white, backgroundColor: Colors.teal),
             ),
           ],
         ],

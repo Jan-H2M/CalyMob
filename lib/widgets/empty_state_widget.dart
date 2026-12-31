@@ -53,7 +53,7 @@ class EmptyStateWidget extends StatelessWidget {
                 icon: const Icon(Icons.refresh, color: Colors.white),
                 label: Text(actionLabel!, style: const TextStyle(color: Colors.white)),
                 style: ElevatedButton.styleFrom(
-                  backgroundColor: AppColors.middenblauw,
+                  foregroundColor: Colors.white, backgroundColor: AppColors.middenblauw,
                   padding: const EdgeInsets.symmetric(horizontal: 24, vertical: 12),
                 ),
               ),

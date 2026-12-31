@@ -1811,7 +1811,7 @@ class _OperationDetailScreenState extends State<OperationDetailScreen>
             ),
             ElevatedButton(
               onPressed: () => Navigator.pop(context, true),
-              style: ElevatedButton.styleFrom(backgroundColor: Colors.red),
+              style: ElevatedButton.styleFrom(foregroundColor: Colors.white, backgroundColor: Colors.red),
               child: const Text('Se désinscrire',
                   style: TextStyle(color: Colors.white)),
             ),
@@ -2053,7 +2053,7 @@ class _OperationDetailScreenState extends State<OperationDetailScreen>
             ),
           ElevatedButton(
             onPressed: () => Navigator.pop(context, 'delete'),
-            style: ElevatedButton.styleFrom(backgroundColor: Colors.red),
+            style: ElevatedButton.styleFrom(foregroundColor: Colors.white, backgroundColor: Colors.red),
             child: const Text(
               'Tout annuler',
               style: TextStyle(color: Colors.white),
@@ -5032,7 +5032,7 @@ class _OperationDetailScreenState extends State<OperationDetailScreen>
           ),
         ),
         style: ElevatedButton.styleFrom(
-          backgroundColor: AppColors.middenblauw,
+          foregroundColor: Colors.white, backgroundColor: AppColors.middenblauw,
           shape: RoundedRectangleBorder(
             borderRadius: BorderRadius.circular(12),
           ),

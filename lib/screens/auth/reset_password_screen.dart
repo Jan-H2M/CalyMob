@@ -373,7 +373,7 @@ class _ResetPasswordScreenState extends State<ResetPasswordScreen> {
                         ),
                       ),
                       style: ElevatedButton.styleFrom(
-                        backgroundColor: _validation.isValid
+                        foregroundColor: Colors.white, backgroundColor: _validation.isValid
                             ? AppColors.middenblauw
                             : Colors.grey,
                         shape: RoundedRectangleBorder(
@@ -479,7 +479,7 @@ class _ResetPasswordScreenState extends State<ResetPasswordScreen> {
                     ),
                   ),
                   style: ElevatedButton.styleFrom(
-                    backgroundColor: AppColors.middenblauw,
+                    foregroundColor: Colors.white, backgroundColor: AppColors.middenblauw,
                     shape: RoundedRectangleBorder(
                       borderRadius: BorderRadius.circular(12),
                     ),
@@ -580,7 +580,7 @@ class _ResetPasswordScreenState extends State<ResetPasswordScreen> {
                     ),
                   ),
                   style: ElevatedButton.styleFrom(
-                    backgroundColor: AppColors.middenblauw,
+                    foregroundColor: Colors.white, backgroundColor: AppColors.middenblauw,
                     shape: RoundedRectangleBorder(
                       borderRadius: BorderRadius.circular(12),
                     ),

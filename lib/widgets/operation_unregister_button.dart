@@ -42,6 +42,7 @@ class OperationUnregisterButton extends StatelessWidget {
           ),
         ),
         style: ElevatedButton.styleFrom(
+          foregroundColor: Colors.white,
           backgroundColor: Colors.red,
           disabledBackgroundColor: Colors.grey.shade400,
           disabledForegroundColor: Colors.white70,

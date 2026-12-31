@@ -296,7 +296,7 @@ class ExpenseDetailScreen extends StatelessWidget {
                             style: TextStyle(color: Colors.white, fontSize: 16),
                           ),
                           style: ElevatedButton.styleFrom(
-                            backgroundColor: Colors.red,
+                            foregroundColor: Colors.white, backgroundColor: Colors.red,
                             padding: const EdgeInsets.symmetric(vertical: 16),
                             shape: RoundedRectangleBorder(
                               borderRadius: BorderRadius.circular(12),
@@ -315,7 +315,7 @@ class ExpenseDetailScreen extends StatelessWidget {
                             style: TextStyle(color: Colors.white, fontSize: 16),
                           ),
                           style: ElevatedButton.styleFrom(
-                            backgroundColor: AppColors.success,
+                            foregroundColor: Colors.white, backgroundColor: AppColors.success,
                             padding: const EdgeInsets.symmetric(vertical: 16),
                             shape: RoundedRectangleBorder(
                               borderRadius: BorderRadius.circular(12),
