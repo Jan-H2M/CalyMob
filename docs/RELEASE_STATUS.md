@@ -53,6 +53,15 @@ d'honneur, et photo du bonnet selon la couleur choisie dans la boutique. »
 
 No Cloud Functions, Firestore rules or `settings/app_version` changes.
 
+**Submitted 2026-12-31:** Android uploaded to Google Play as draft via Fastlane
+supply, then promoted to production (status=completed, rollout 100%). iOS
+submitted for App Store Review via Fastlane deliver (build 567 from Xcode Cloud
+run edec886b, automatic release enabled). Both stores received the approved
+fr-FR release notes; iOS also received nl-NL notes. Code review: approved with
+non-blocking remarks, 32 changed files, +360/−69 lines, no security issues.
+Tests: flutter +903 ~1, functions 864/864, release gate 32/32. Device test:
+owner-waived.
+
 ## Release candidate — 1.31.6 (566)
 
 Xcode Cloud run 565 (`86766ae5-5daf-4114-a280-1b4ca815810c`, source
