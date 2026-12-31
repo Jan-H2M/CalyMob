@@ -68,6 +68,23 @@ describe('buildCalendarEvent', () => {
     expect(event).toMatchObject({ start: { date: '2027-10-30' }, end: { date: '2027-11-02' } });
   });
 
+  describe('info document', () => {
+    const url = 'https://firebasestorage.googleapis.com/v0/b/x/o/clubs%2Fcalypso%2Foperations%2Fop1%2Finfo.pdf?alt=media&token=t';
+    const description = (changes) => buildCalendarEvent('calypso', 'op1', dive(changes)).description;
+
+    it.each([['application/pdf', 'Voir le document (PDF)'], ['image/jpeg', 'Voir l’affiche']])('links a %s', (type, label) => {
+      expect(description({ description: 'A & B\nC', info_document: { url, type } }))
+        .toBe(`A &amp; B<br>C<br><br><a href="${url.replace('&', '&amp;')}">${label}</a>`);
+    });
+
+    it('ignores internal attachments and links from elsewhere', () => {
+      expect(description({ documents_justificatifs: [{ url }] })).toBe('Carrière');
+      for (const other of ['https://example.com/a.pdf', url.replace('op1', 'op2'), 'javascript:alert(1)', 'x', null]) {
+        expect(description({ info_document: { url: other, type: 'application/pdf' } })).toBe('Carrière');
+      }
+    });
+  });
+
   it('creates an id that Google accepts', () => {
     expect(googleEventId('calypso', 'W18tDLkzm42HwIjk9tre')).toMatch(/^[a-v0-9]{5,1024}$/);
   });

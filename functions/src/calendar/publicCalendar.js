@@ -32,6 +32,31 @@ function publicText(value) {
     .trim();
 }
 
+const escapeHtml = (text) => text.replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;');
+
+/** Only the activity's own info document (poster or PDF) is public, never its internal attachments. */
+function infoDocumentLink(operationId, document) {
+  if (typeof document?.url !== 'string') return '';
+  let url;
+  try {
+    url = new URL(document.url);
+  } catch {
+    return '';
+  }
+  if (url.protocol !== 'https:' || url.hostname !== 'firebasestorage.googleapis.com'
+    || !url.pathname.includes(`operations%2F${operationId}%2F`)) return '';
+  const label = String(document.type).startsWith('image/') ? 'Voir l’affiche' : 'Voir le document (PDF)';
+  return `<a href="${escapeHtml(document.url)}">${label}</a>`;
+}
+
+/** Google shows descriptions as HTML once they contain a link. */
+function publicDescription(operationId, operation) {
+  const text = publicText(operation.description);
+  const link = infoDocumentLink(operationId, operation.info_document);
+  if (!link) return text;
+  return [escapeHtml(text).replace(/\r?\n/g, '<br>'), link].filter(Boolean).join('<br><br>');
+}
+
 /** Google only accepts the base32hex alphabet (a-v, 0-9) in event ids. */
 function googleEventId(clubId, operationId) {
   return `cal${crypto.createHash('sha256').update(`${clubId}/${operationId}`).digest('hex')}`;
@@ -52,7 +77,7 @@ function buildCalendarEvent(clubId, operationId, operation) {
     id: googleEventId(clubId, operationId),
     status: 'confirmed',
     summary: publicText(operation.titre) || 'Activité Calypso',
-    description: publicText(operation.description),
+    description: publicDescription(operationId, operation),
     location: publicText(operation.lieu),
     start: allDay
       ? { date: startParts.day }
