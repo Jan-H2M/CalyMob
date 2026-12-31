@@ -420,21 +420,19 @@ test('a previously matched bank receipt that is no longer accepted is not deduct
 });
 
 
-test('the September tariff charges each member for the right year', async () => {
-  for (const [member, period, amount, from] of [
-    [{ date_adhesion: '2026-09-10' }, 'sept_dec', 225, '2026-09-01'],
-    [{ date_adhesion: '2026-12-31' }, 'sept_dec', 225, '2026-09-01'],
-    [{ date_adhesion: '2027-01-05' }, 'jan_dec', 208, '2027-01-01'],
-    [{ date_adhesion: '2020-03-01', cotisation_validite: '2027-01-31' }, 'jan_dec', 208, '2027-01-01'],
-  ]) {
-    const state = fixture({ member });
-    await expect(getCotisationPaymentOptions.run(request())).resolves.toMatchObject({ period, alreadyCovered: false });
-    const result = await createCotisationPayment.run(request({ period }));
-    expect(result.amount).toBe(amount);
-    const issued = state.documents.get(paymentPath(result.paymentId));
-    expect(issued.validity_from.toDate().toISOString().slice(0, 10)).toBe(from);
-    expect(issued.validity_until.toDate().toISOString().slice(0, 10)).toBe('2028-01-31');
-  }
+test.each([
+  ['a September beginner', { date_adhesion: '2026-09-10' }, 'sept_dec', 225, '2026-09-01'],
+  ['a December beginner', { date_adhesion: '2026-12-31' }, 'sept_dec', 225, '2026-09-01'],
+  ['a January beginner', { date_adhesion: '2027-01-05' }, 'jan_dec', 208, '2027-01-01'],
+  ['a renewing member', { date_adhesion: '2020-03-01', cotisation_validite: '2027-01-31' }, 'jan_dec', 208, '2027-01-01'],
+])('the September tariff charges %s for the right year', async (_who, member, period, amount, from) => {
+  const state = fixture({ member });
+  await expect(getCotisationPaymentOptions.run(request())).resolves.toMatchObject({ period, alreadyCovered: false });
+  const result = await createCotisationPayment.run(request({ period }));
+  expect(result.amount).toBe(amount);
+  const issued = state.documents.get(paymentPath(result.paymentId));
+  expect(issued.validity_from.toDate().toISOString().slice(0, 10)).toBe(from);
+  expect(issued.validity_until.toDate().toISOString().slice(0, 10)).toBe('2028-01-31');
 });
 
 test('a September beginner is covered for the next year, then renews like everyone else', async () => {
