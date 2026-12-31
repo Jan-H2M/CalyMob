@@ -34,7 +34,7 @@ function fixture(options = {}) {
     [root + '/membership_seasons/' + seasonId]: {
       is_active: true,
       payment_status: 'open',
-      start_year: 2026,
+      start_year: 2027,
       tariffs: [
         { code: 'membre_1ere', label: 'Diver', price_jan_dec: 208, price_sept_dec: 225 },
         { code: 'membre_2e', label: 'Diver 2', price_jan_dec: 111 },
@@ -121,7 +121,7 @@ beforeEach(() => {
 });
 
 test('coverage through the target day prevents create and resend', async () => {
-  const state = fixture({ member: { cotisation_validite: Timestamp.fromDate(new Date('2027-01-30T23:00:00Z')) } });
+  const state = fixture({ member: { cotisation_validite: Timestamp.fromDate(new Date('2028-01-30T23:00:00Z')) } });
   await expect(createCotisationPayment.run(request({ period: 'jan_dec', resendEmail: true })))
     .resolves.toMatchObject({ status: 'already_covered', emailDelivery: 'not_sent' });
   expect(state.getPayments()).toHaveLength(0);
@@ -140,7 +140,7 @@ test('a paid legacy payment for either period covers the whole season', async ()
 });
 
 test('an older app gets a coverage error instead of a misleading mail success', async () => {
-  fixture({ member: { cotisation_validite: '2027-01-31' } });
+  fixture({ member: { cotisation_validite: '2028-01-31' } });
   await expect(createCotisationPayment.run(request({ seasonId: undefined, period: 'jan_dec' })))
     .rejects.toMatchObject({ details: { code: 'COTISATION_ALREADY_VALID' } });
   expect(sendEmailWithConfig).not.toHaveBeenCalled();
@@ -189,7 +189,7 @@ test('two people with the same names and LIFRAS ID get different references', as
   fixture();
   const first = await createCotisationPayment.run(request({ period: 'jan_dec' }, 'one'));
   const second = await createCotisationPayment.run(request({ period: 'jan_dec' }, 'two'));
-  expect(first.paymentCommunication).toMatch(/^\+\+\+COT-2026-JAN-[A-HJKMNP-Z2-9]{10}\+\+\+$/);
+  expect(first.paymentCommunication).toMatch(/^\+\+\+COT-2027-JAN-[A-HJKMNP-Z2-9]{10}\+\+\+$/);
   expect(first.paymentCommunication).not.toBe(second.paymentCommunication);
 });
 
@@ -276,7 +276,7 @@ test('category change replaces an unpaid request with its own amount and referen
 });
 
 test('a confirmed payment is subtracted from the new category in cents', async () => {
-  const state = fixture({ member: { membership_category_code: 'membre_2e', cotisation_validite: '2027-01-31' }, documents: {
+  const state = fixture({ member: { membership_category_code: 'membre_2e', cotisation_validite: '2028-01-31' }, documents: {
     [paymentPath('paid')]: { memberId: 'one', seasonId, period: 'jan_dec', status: 'paid', bank_transaction_id: 'bank-1', amount: 111, tariff_code: 'membre_2e' },
     [root + '/bank_transactions/bank-1']: { cotisation_payment_id: 'paid', devise: 'EUR', montant: 111, matched_entities: [{ entity_type: 'member', entity_id: 'one' }] },
     [root + '/transactions_bancaires/bank-1']: { cotisation_payment_id: 'paid', devise: 'EUR', montant: 111, matched_entities: [{ entity_type: 'member', entity_id: 'one' }] },
@@ -300,7 +300,7 @@ test('only the two membership pairs are allowed, including on the callable', asy
 });
 
 test('unknown already-paid amounts and downgrades go to the club', async () => {
-  fixture({ member: { membership_category_code: 'membre_2e', cotisation_validite: '2027-01-31' } });
+  fixture({ member: { membership_category_code: 'membre_2e', cotisation_validite: '2028-01-31' } });
   await expect(createCotisationPayment.run(request({ period: 'jan_dec', tariffCode: 'membre_1ere' })))
     .rejects.toMatchObject({ code: 'failed-precondition' });
   fixture({ member: { membership_category_code: 'membre_1ere' }, documents: {
@@ -327,7 +327,7 @@ test('partial or duplicate bank settlements never reduce a new charge', async ()
 
 
 test('returning to the already-paid category cancels a pending supplement', async () => {
-  const state = fixture({ member: { membership_category_code: 'membre_2e', cotisation_validite: '2027-01-31' }, documents: {
+  const state = fixture({ member: { membership_category_code: 'membre_2e', cotisation_validite: '2028-01-31' }, documents: {
     [paymentPath('paid')]: { memberId: 'one', seasonId, period: 'jan_dec', status: 'paid', bank_transaction_id: 'bank-1', amount: 111, tariff_code: 'membre_2e' },
     [paymentPath('supplement')]: { memberId: 'one', seasonId, period: 'jan_dec', status: 'awaiting_payment', amount: 97, tariff_code: 'membre_1ere' },
     [root + '/bank_transactions/bank-1']: { cotisation_payment_id: 'paid', devise: 'EUR', montant: 111, matched_entities: [{ entity_type: 'member', entity_id: 'one' }] },
@@ -417,4 +417,35 @@ test('a previously matched bank receipt that is no longer accepted is not deduct
   } });
   await expect(createCotisationPayment.run(request({ tariffCode: 'membre_1ere' })))
     .rejects.toMatchObject({ code: 'failed-precondition' });
+});
+
+
+test('the September tariff charges each member for the right year', async () => {
+  for (const [member, period, amount, from] of [
+    [{ date_adhesion: '2026-09-10' }, 'sept_dec', 225, '2026-09-01'],
+    [{ date_adhesion: '2026-12-31' }, 'sept_dec', 225, '2026-09-01'],
+    [{ date_adhesion: '2027-01-05' }, 'jan_dec', 208, '2027-01-01'],
+    [{ date_adhesion: '2020-03-01', cotisation_validite: '2027-01-31' }, 'jan_dec', 208, '2027-01-01'],
+  ]) {
+    const state = fixture({ member });
+    await expect(getCotisationPaymentOptions.run(request())).resolves.toMatchObject({ period, alreadyCovered: false });
+    const result = await createCotisationPayment.run(request({ period }));
+    expect(result.amount).toBe(amount);
+    const issued = state.documents.get(paymentPath(result.paymentId));
+    expect(issued.validity_from.toDate().toISOString().slice(0, 10)).toBe(from);
+    expect(issued.validity_until.toDate().toISOString().slice(0, 10)).toBe('2028-01-31');
+  }
+});
+
+test('a September beginner is covered for the next year, then renews like everyone else', async () => {
+  const member = { date_adhesion: '2026-09-10', membership_period: 'sept_dec', cotisation_validite: '2028-01-31' };
+  fixture({ member });
+  await expect(getCotisationPaymentOptions.run(request())).resolves.toMatchObject({ alreadyCovered: true });
+
+  fixture({ member, documents: { [root + '/membership_seasons/' + seasonId]: {
+    is_active: true, payment_status: 'open', start_year: 2028,
+    tariffs: [{ code: 'membre_1ere', label: 'Diver', price_jan_dec: 208, price_sept_dec: 225 }],
+  } } });
+  await expect(getCotisationPaymentOptions.run(request()))
+    .resolves.toMatchObject({ period: 'jan_dec', alreadyCovered: false });
 });

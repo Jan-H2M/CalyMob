@@ -47,12 +47,17 @@ function resolvePrice(tariff, period) {
   return period === 'sept_dec' ? tariff.price_sept_dec : tariff.price_jan_dec;
 }
 
+// Tariffs are decided every September for the next calendar year, so
+// season.start_year is the year being paid for (tariff 2027 opens in September
+// 2026). A member who joins between September and December before that year pays
+// the extended price once; everyone else pays the calendar-year price.
 function resolveEligiblePeriod(member, season, policy) {
   if (member.membership_period === 'jan_dec') {
     return { period: 'jan_dec', periodReason: 'assigned_standard' };
   }
-  const firstSeptember = String(season.start_year) + '-09-01';
-  const lastDecember = String(season.start_year) + '-12-31';
+  const openingYear = Number(season.start_year) - 1;
+  const firstSeptember = `${openingYear}-09-01`;
+  const lastDecember = `${openingYear}-12-31`;
   const configured = policy.septDecStartDate;
   const cutoff = typeof configured === 'string' && calendarDate(configured) === configured
     && configured >= firstSeptember && configured <= lastDecember
@@ -68,9 +73,9 @@ function resolveEligiblePeriod(member, season, policy) {
   };
 }
 
-function resolveValidityUntil(startYear, period) {
-  const year = period === 'sept_dec' ? startYear + 2 : startYear + 1;
-  return admin.firestore.Timestamp.fromDate(new Date(Date.UTC(year, 0, 31, 12, 0, 0)));
+// Both periods end together, on 31 January after the year being paid for.
+function resolveValidityUntil(startYear) {
+  return admin.firestore.Timestamp.fromDate(new Date(Date.UTC(startYear + 1, 0, 31, 12, 0, 0)));
 }
 
 async function resolveClubBankSettings(clubRef, transaction) {
@@ -413,7 +418,7 @@ async function preparePayment(db, clubId, uid, requestData) {
         { code: 'COTISATION_PERIOD_NOT_ELIGIBLE' });
     }
     const seasonPayments = await readSeasonPayments(payments, uid, seasonId, transaction);
-    const validityUntil = resolveValidityUntil(startYear, period);
+    const validityUntil = resolveValidityUntil(startYear);
     const explicitTariff = requestData?.tariffCode;
     if (explicitTariff != null && (typeof explicitTariff !== 'string' || !explicitTariff.trim())) {
       throw new HttpsError('invalid-argument', 'Type de membre invalide.');
@@ -586,7 +591,8 @@ async function preparePayment(db, clubId, uid, requestData) {
       ogm: communication,
       ogm_display: communication,
       status: 'awaiting_payment',
-      validity_from: admin.firestore.Timestamp.fromDate(new Date(Date.UTC(startYear, period === 'sept_dec' ? 8 : 0, 1, 12))),
+      validity_from: admin.firestore.Timestamp.fromDate(period === 'sept_dec'
+        ? new Date(Date.UTC(startYear - 1, 8, 1, 12)) : new Date(Date.UTC(startYear, 0, 1, 12))),
       validity_until: validityUntil,
       ...bankSettings,
       epcPayload,
@@ -626,7 +632,7 @@ exports.getCotisationPaymentOptions = onCall({ region: REGION }, async (request)
         period,
         periodReason,
         seasonId,
-        alreadyCovered: isAlreadyCovered(member, resolveValidityUntil(startYear, period), payments),
+        alreadyCovered: isAlreadyCovered(member, resolveValidityUntil(startYear), payments),
         hasPendingConflict: pendingConflict(pending, period),
         legacyPayments: payments.filter((payment) => !payment.get('memberId') && payment.get('member_id') === uid &&
             ['awaiting_payment', 'paid'].includes(payment.get('status'))).map((payment) => ({
