@@ -307,6 +307,16 @@ exportFunctions(() => require('./src/boutique/setGlobalAccess'), 'setBoutiqueGlo
 exportFunctions(() => require('./src/cotisations/createPayment'), 'createCotisationPayment', 'getCotisationPaymentOptions');
 
 // =============================================================================
+// PUBLIC GOOGLE CALENDAR (Gen2) — see docs/PUBLIC_GOOGLE_CALENDAR.md
+// =============================================================================
+
+exportFunctions(
+  () => require('./src/calendar/syncPublicCalendar'),
+  'onOperationWrittenSyncCalendar',
+  'reconcilePublicCalendar',
+);
+
+// =============================================================================
 // CARNET DE FORMATION — Phase 1 (Gen2)
 // =============================================================================
 // Spec : `CARNET_DE_FORMATION_TECH.md` v2.1
