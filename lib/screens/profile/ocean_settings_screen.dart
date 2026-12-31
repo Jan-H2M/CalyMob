@@ -255,7 +255,7 @@ class _OceanSettingsScreenState extends State<OceanSettingsScreen> {
                             style: TextStyle(fontSize: 16, fontWeight: FontWeight.bold, color: Colors.white),
                           ),
                           style: ElevatedButton.styleFrom(
-                            backgroundColor: AppColors.middenblauw,
+                            foregroundColor: Colors.white, backgroundColor: AppColors.middenblauw,
                             shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(12)),
                           ),
                         ),

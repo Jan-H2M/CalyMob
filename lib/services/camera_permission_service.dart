@@ -88,7 +88,7 @@ class CameraPermissionService {
           ),
           ElevatedButton(
             onPressed: () => Navigator.pop(ctx, true),
-            style: ElevatedButton.styleFrom(backgroundColor: Colors.orange),
+            style: ElevatedButton.styleFrom(foregroundColor: Colors.white, backgroundColor: Colors.orange),
             child: const Text('Réessayer', style: TextStyle(color: Colors.white)),
           ),
         ],
@@ -138,7 +138,7 @@ class CameraPermissionService {
           ),
           ElevatedButton.icon(
             onPressed: () => Navigator.pop(ctx, true),
-            style: ElevatedButton.styleFrom(backgroundColor: Colors.orange),
+            style: ElevatedButton.styleFrom(foregroundColor: Colors.white, backgroundColor: Colors.orange),
             icon: const Icon(Icons.settings, color: Colors.white, size: 18),
             label: const Text('Ouvrir les réglages', style: TextStyle(color: Colors.white)),
           ),

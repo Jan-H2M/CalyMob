@@ -1188,7 +1188,7 @@ class _LogbookEntryScreenState extends State<LogbookEntryScreen> {
                         ? 'Plongée confirmée'
                         : 'Confirmer la plongée'),
                     style: FilledButton.styleFrom(
-                      backgroundColor: _autoDiveConfirmed
+                      foregroundColor: Colors.white, backgroundColor: _autoDiveConfirmed
                           ? Colors.green.shade700
                           : AppColors.primary,
                       minimumSize: const Size.fromHeight(44),

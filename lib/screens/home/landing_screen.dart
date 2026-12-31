@@ -273,7 +273,7 @@ class _LandingScreenState extends State<LandingScreen>
           ),
           ElevatedButton(
             onPressed: () => Navigator.pop(context, true),
-            style: ElevatedButton.styleFrom(backgroundColor: Colors.red),
+            style: ElevatedButton.styleFrom(foregroundColor: Colors.white, backgroundColor: Colors.red),
             child: const Text('Déconnecter',
                 style: TextStyle(color: Colors.white)),
           ),

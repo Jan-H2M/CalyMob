@@ -390,7 +390,7 @@ class _MonitorObservationRosterScreenState
                     : 'Enregistrer le groupe (${widget.roster.members.length})',
               ),
               style: FilledButton.styleFrom(
-                backgroundColor: AppColors.middenblauw,
+                foregroundColor: Colors.white, backgroundColor: AppColors.middenblauw,
                 minimumSize: const Size.fromHeight(50),
               ),
             ),

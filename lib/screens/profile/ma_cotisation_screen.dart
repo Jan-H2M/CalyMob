@@ -506,7 +506,7 @@ class _MaCotisationScreenState extends State<MaCotisationScreen>
                     width: double.infinity,
                     child: FilledButton.icon(
                       style: FilledButton.styleFrom(
-                        backgroundColor: AppColors.middenblauw,
+                        foregroundColor: Colors.white, backgroundColor: AppColors.middenblauw,
                         disabledBackgroundColor: Colors.grey.shade300,
                         disabledForegroundColor: Colors.grey.shade700,
                         padding: const EdgeInsets.symmetric(vertical: 14),

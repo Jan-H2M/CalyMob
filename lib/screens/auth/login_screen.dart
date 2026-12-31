@@ -425,7 +425,7 @@ class _LoginScreenState extends State<LoginScreen> {
                                 ? null
                                 : _handleLoginWithBiometricSetup,
                             style: ElevatedButton.styleFrom(
-                              backgroundColor: AppColors.middenblauw,
+                              foregroundColor: Colors.white, backgroundColor: AppColors.middenblauw,
                               shape: RoundedRectangleBorder(
                                 borderRadius: BorderRadius.circular(12),
                               ),
