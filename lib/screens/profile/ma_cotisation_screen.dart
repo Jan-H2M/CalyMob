@@ -301,6 +301,8 @@ class _MaCotisationScreenState extends State<MaCotisationScreen>
             !alreadyCovered &&
             !unknownPaidAmount &&
             !hasPendingConflict);
+    // Honorary members owe nothing; the amount is a voluntary contribution.
+    final isVoluntary = selectedCode == 'membre_honneur';
     final paymentButtonLabel = _creating
         ? 'Envoi...'
         : canCancelPending
@@ -309,7 +311,9 @@ class _MaCotisationScreenState extends State<MaCotisationScreen>
                 ? visiblePayment?.emailSentAt == null
                     ? 'Envoyer l’email de paiement'
                     : 'Renvoyer l’email de paiement'
-                : 'Payer ma cotisation';
+                : isVoluntary
+                    ? 'Verser ma contribution (facultatif)'
+                    : 'Payer ma cotisation';
 
     return ListView(
       padding: const EdgeInsets.fromLTRB(16, 16, 16, 28),
@@ -457,12 +461,19 @@ class _MaCotisationScreenState extends State<MaCotisationScreen>
                   ),
                   const SizedBox(height: 12),
                 ] else if (canCreatePayment) ...[
-                  const _StatusBox(
-                    color: Color(0xFFE8F5E9),
-                    textColor: Color(0xFF1B5E20),
-                    icon: Icons.payments_outlined,
-                    title: 'Cotisation à payer',
-                    text: 'C’est le moment de payer votre cotisation.',
+                  _StatusBox(
+                    color: const Color(0xFFE8F5E9),
+                    textColor: const Color(0xFF1B5E20),
+                    icon: isVoluntary
+                        ? Icons.volunteer_activism_outlined
+                        : Icons.payments_outlined,
+                    title: isVoluntary
+                        ? 'Cotisation gratuite'
+                        : 'Cotisation à payer',
+                    text: isVoluntary
+                        ? 'En tant que membre d’honneur, vous ne devez rien payer. '
+                            'Si vous le souhaitez, vous pouvez verser une contribution LIFRAS volontaire.'
+                        : 'C’est le moment de payer votre cotisation.',
                   ),
                   const SizedBox(height: 12),
                 ],
