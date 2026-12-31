@@ -8,6 +8,9 @@ Nothing is read back from Google.
 - **Fields:** title, start, end, place and description. Organiser and
   participants are never sent; e-mail addresses, phone numbers and bank accounts
   in free text are replaced by `[…]`.
+- **Poster or PDF:** the activity's info document (`info_document`) is linked in
+  the description, so it is public. Internal attachments
+  (`documents_justificatifs`) and card photos are never sent.
 - **Changes:** `onOperationWrittenSyncCalendar` handles each change.
   `reconcilePublicCalendar` repairs anything missed, every hour. Cancelled,
   deleted and draft activities disappear. Past activities are not added.
