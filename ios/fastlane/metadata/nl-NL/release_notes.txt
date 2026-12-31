@@ -1,1 +1,1 @@
-Betaling van evenementen: elke QR-code draagt nu een unieke betaalcode, en gasten die na de inschrijving worden toegevoegd krijgen hun betaalplan. Controle op updates verbeterd: de app ziet nu de laatste versie in de App Store.
+Beter leesbare knoppen, duidelijkere pagina « Mijn bijdrage » voor ereleden, en foto van de badmuts volgens de gekozen kleur in de boutique.

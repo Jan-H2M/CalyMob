@@ -1,6 +1,6 @@
 # CalyMob — current release status (source of truth)
 
-_Last updated: 2026-12-23. Live store queries always take precedence over this dated document._
+_Last updated: 2026-12-31. Live store queries always take precedence over this dated document._
 
 ## How `settings/app_version` is published (updated 2026-12-01)
 
@@ -34,6 +34,24 @@ to production project `calycompta` on 2026-12-01 at 07:15:11 Europe/Brussels
 `6af55368-0344-48a9-a276-c921808b4511`). The read rule is unchanged: all
 signed-in users can still read `settings/app_version`. This app release does
 not redeploy Firestore rules and does not write `settings/app_version`.
+
+## Release candidate — 1.31.7 (567)
+
+1.31.6 (566) is live on both stores (App Store since 2026-12-24, Google Play
+since 2026-12-23). 1.31.7 adds to 1.31.6: PR #312 (bonnet image matching
+selected colour in boutique), PR #314 (white text on coloured buttons for
+readability), and PR #315 (clearer honorary-member cotisation page). PR #313
+(September tariff billing fix for Cloud Functions) is in the repository but was
+already deployed separately and is not part of the app binary. Build 567
+reserved after Xcode Cloud build 566.
+
+Jan's instruction, 2026-12-31 15:54 Europe/Brussels: "ja dat mag maar als op
+de Mac Mini, want de MacBook Pro gaat direct dicht." — both platforms, upload +
+submit, without device test (owner-waived). French notes:
+« Boutons plus lisibles, page « Ma cotisation » plus claire pour les membres
+d'honneur, et photo du bonnet selon la couleur choisie dans la boutique. »
+
+No Cloud Functions, Firestore rules or `settings/app_version` changes.
 
 ## Release candidate — 1.31.6 (566)
 
